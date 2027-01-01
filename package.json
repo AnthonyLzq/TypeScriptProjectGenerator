@@ -56,6 +56,7 @@
   "homepage": "https://github.com/AnthonyLzq/typescript-project-generator#readme",
   "files": [
     "lib",
+    "!lib/template/package-lock.json",
     "bin"
   ],
   "standard-version": {

@@ -172,6 +172,10 @@ Dependencies are installed at the latest version within a pinned range, so a new
 - [`vitest`](https://www.npmjs.com/package/vitest)
 - [`vite`](https://www.npmjs.com/package/vite) - Required by `vitest`
 
+### How These Versions Are Maintained
+
+The ranges live in [`lib/template`](lib/template/package.json), where GitHub can report their vulnerabilities. Every month, Dependabot proposes updating them, and the CI generates and runs a project with each test framework to verify the new ranges.
+
 ## 🔄 Migration from Older Versions
 
 If you're upgrading from a previous version of TPG:

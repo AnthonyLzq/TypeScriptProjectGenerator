@@ -27,6 +27,7 @@ const require = createRequire(import.meta.url)
 const main = require('../lib')
 const installation = require('../lib/src')
 const ghat = require('../lib/src/functions/ghat')
+const { devPackages } = require('../lib/src/utils')
 const execAsync = promisify(exec)
 
 // Runs a command inside a generated project, as its user would: without the
@@ -156,6 +157,61 @@ describe('Testing the supported Node.js versions', () => {
       expect(stderr).not.toContain('TPG requires Node.js')
     }
   )
+})
+
+describe('Testing the versions of the generated dependencies', () => {
+  const readTemplate = file =>
+    JSON.parse(readFileSync(join(__dirname, '../lib/template', file), 'utf8'))
+  const installed = [...new Set(Object.values(devPackages).flat())].map(
+    argument => {
+      const [, name, version] = argument.match(/^(.+)@(.+)$/)
+
+      return { argument, name, version }
+    }
+  )
+
+  it('Should all come from the manifest that Dependabot reads', () => {
+    const { dependencies } = readTemplate('package.json')
+    const lock = readTemplate('package-lock.json')
+
+    expect(installed.map(({ name }) => name).sort()).toStrictEqual(
+      Object.keys(dependencies).sort()
+    )
+    expect(lock.packages[''].dependencies).toStrictEqual(dependencies)
+  })
+
+  // GitHub dismisses some alerts of development dependencies without notifying
+  it('Should not be development dependencies in the manifest', () => {
+    const { packages } = readTemplate('package-lock.json')
+
+    expect(
+      Object.keys(packages).filter(
+        name => packages[name].dev || packages[name].devOptional
+      )
+    ).toStrictEqual([])
+  })
+
+  it.each(installed)(
+    'Should install $argument, the line of the version in the lockfile',
+    ({ name, version }) => {
+      const { packages } = readTemplate('package-lock.json')
+
+      // cmd.exe treats `^` as an escape, so only numbers are allowed
+      expect(version).toMatch(/^\d+(\.\d+)?$/)
+      expect(packages[`node_modules/${name}`].version).toMatch(
+        new RegExp(`^${version.replace('.', '\\.')}\\.`)
+      )
+    }
+  )
+
+  it('Should be published with the package', async () => {
+    const { stdout } = await execAsync('npm pack --dry-run 2>&1', {
+      cwd: join(__dirname, '..')
+    })
+
+    expect(stdout).toContain('lib/template/package.json')
+    expect(stdout).not.toContain('package-lock.json')
+  })
 })
 
 describe('Testing the generated GitHub workflows', () => {

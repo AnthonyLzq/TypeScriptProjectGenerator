@@ -68,10 +68,11 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      # Older versions accept dependencies that make the newest ones fail
       - name: Setup pnpm
         uses: pnpm/action-setup@v6
         with:
-          version: 9.x.x
+          version: 12
 
       - name: Run test
         run: npm run test
