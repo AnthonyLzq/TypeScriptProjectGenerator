@@ -12,14 +12,17 @@ jobs:
 
     steps:
       - name: Check out Git repository
-        uses: actions/checkout@v3
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
       - name: Set up Node.js
-        uses: actions/setup-node@v3
+        uses: actions/setup-node@v7
         with:
           node-version: 26.x
+
+      - name: Set up pnpm
+        run: npm install -g pnpm@12
 
       - name: Install Node.js dependencies
         run: pnpm i --frozen-lockfile
@@ -33,7 +36,7 @@ jobs:
       - name: Check for changes
         id: verify-changed-files
         run: |
-          if [ -n "$(git status --porcelain)" ]; then
+          if [ -n "$(git status --porcelain src/)" ]; then
             echo "changed=true" >> $GITHUB_OUTPUT
             echo "✅ Changes detected after linting, preparing to commit..."
           else
@@ -43,7 +46,7 @@ jobs:
 
       - name: Commit lint fixes
         if: steps.verify-changed-files.outputs.changed == 'true'
-        uses: stefanzweifel/git-auto-commit-action@v6
+        uses: stefanzweifel/git-auto-commit-action@v7
         with:
           commit_message: 'feat: automated lint with biome'
-          file_pattern: '.'
+          file_pattern: 'src/'

@@ -1,14 +1,32 @@
 import { exec } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync
+} from 'node:fs'
 import { createRequire } from 'node:module'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 
 import prompts from 'prompts'
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi
+} from 'vitest'
 
 const require = createRequire(import.meta.url)
 const main = require('../lib')
+const installation = require('../lib/src')
+const ghat = require('../lib/src/functions/ghat')
 const execAsync = promisify(exec)
 
 // Runs a command inside a generated project, as its user would: without the
@@ -140,6 +158,146 @@ describe('Testing the supported Node.js versions', () => {
   )
 })
 
+describe('Testing the generated GitHub workflows', () => {
+  const projectName = 'example-ghat'
+  const removeProject = () =>
+    execAsync(`rm -rf ${projectName}`, { cwd: join(__dirname, '..') })
+
+  beforeEach(removeProject)
+  afterAll(removeProject)
+
+  // The single-line commands of a workflow, in order
+  const getCommands = workflow =>
+    [...workflow.matchAll(/^ +run: (?!\|)(.+)$/gm)].map(([, command]) => command)
+
+  it.each([
+    {
+      manager: 'npm i',
+      setup: [],
+      install: 'npm ci',
+      lockfile: 'package-lock.json',
+      run: 'npm run'
+    },
+    {
+      manager: 'yarn add',
+      setup: [],
+      install: 'yarn install --frozen-lockfile',
+      lockfile: 'yarn.lock',
+      run: 'yarn'
+    },
+    {
+      manager: 'pnpm i',
+      // The runners do not include pnpm
+      setup: [expect.stringMatching(/^npm install -g pnpm@\d+$/)],
+      install: 'pnpm i --frozen-lockfile',
+      lockfile: 'pnpm-lock.yaml',
+      run: 'pnpm run'
+    }
+  ])(
+    'Should be able to run with $manager',
+    async ({ manager, setup, install, lockfile, run }) => {
+      mkdirSync(join(__dirname, '..', projectName))
+      await ghat(projectName, manager)
+
+      const [lint, test] = ['lint', 'test'].map(name =>
+        readFileSync(
+          join(__dirname, '..', projectName, `.github/workflows/${name}.yml`),
+          'utf8'
+        )
+      )
+      const prepare = [...setup, install, `git checkout -- ${lockfile}`]
+
+      expect(getCommands(lint)).toStrictEqual([...prepare, `${run} lint`])
+      expect(getCommands(test)).toStrictEqual([...prepare, `${run} test:ci`])
+
+      // Only what the linter fixes can be committed to the user's repository
+      expect(lint).toContain('git status --porcelain src/')
+      expect(lint).toContain("file_pattern: 'src/'")
+
+      // A job can only need other jobs of its own file, and each has just one
+      expect(lint + test).not.toContain('needs:')
+    }
+  )
+})
+
+describe('Testing the pnpm version used by the workflows and Docker', () => {
+  const projectName = 'example-pnpm'
+  const root = join(__dirname, '..', projectName)
+  const bin = mkdtempSync(join(tmpdir(), 'tpg-pnpm-'))
+
+  // Generates a project with only the system commands and the given pnpm
+  const generate = async pnpm => {
+    rmSync(join(bin, 'pnpm'), { force: true })
+    if (pnpm) writeFileSync(join(bin, 'pnpm'), pnpm, { mode: 0o755 })
+
+    vi.stubEnv('PATH', `${bin}:/usr/bin:/bin`)
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+
+    await installation({
+      author: 'AnthonyLzq',
+      email: 'sluzquinosa@uni.pe',
+      license: 'mit',
+      licenseYear: '2027',
+      projectName,
+      mainFile: 'src/index.ts',
+      manager: 'pnpm i',
+      projectDescription: 'This is a pnpm example',
+      version: '0.1.0',
+      ghat: true,
+      testFramework: 'vitest'
+    })
+
+    const errors = errorSpy.mock.calls.flat().map(String)
+
+    errorSpy.mockRestore()
+    vi.unstubAllEnvs()
+
+    return errors
+  }
+
+  const getInstalledPnpm = () =>
+    [
+      'Dockerfile',
+      '.github/workflows/lint.yml',
+      '.github/workflows/test.yml'
+    ].map(
+      file =>
+        readFileSync(join(root, file), 'utf8').match(/npm install -g (\S+)/)[1]
+    )
+
+  beforeEach(() => rmSync(root, { recursive: true, force: true }))
+  afterAll(() => {
+    rmSync(root, { recursive: true, force: true })
+    rmSync(bin, { recursive: true, force: true })
+  })
+
+  it('Should be the one that runs inside the new project', async () => {
+    // As pnpm 9 and 10 do when tpg runs inside a repository that uses yarn: they
+    // fail unless the closest package.json is the one of the new project
+    const errors = await generate(`#!/bin/sh
+[ -f package.json ] && grep -q '"name": "${projectName}"' package.json || {
+  echo 'This project is configured to use yarn' >&2
+  exit 1
+}
+[ "$1" = --version ] && echo 'WARN a notice' && echo 10.34.11
+exit 0
+`)
+
+    expect(errors).toStrictEqual([])
+    expect(getInstalledPnpm()).toStrictEqual(['pnpm@10', 'pnpm@10', 'pnpm@10'])
+  })
+
+  it('Should be the latest one when pnpm is not installed', async () => {
+    const errors = await generate()
+
+    // The installation fails, but the project is still generated
+    expect(errors).toHaveLength(1)
+    expect(errors[0]).toContain('pnpm')
+    expect(getInstalledPnpm()).toStrictEqual(['pnpm', 'pnpm', 'pnpm'])
+    expect(existsSync(join(root, '.dockerignore'))).toBe(true)
+  })
+})
+
 describe('Testing TPG with Jest Framework', () => {
   let config
   let installErrors
@@ -228,6 +386,8 @@ describe('Testing TPG with Jest Framework', () => {
       readFileSync(join(__dirname, '../example-jest', file), 'utf8')
 
     expect(read('Dockerfile')).toContain(`FROM node:${major}-alpine`)
+    // Same major that wrote the lockfile
+    expect(read('Dockerfile')).toMatch(/^RUN npm install -g pnpm@\d+$/m)
     expect(read('.github/workflows/lint.yml')).toContain(
       `node-version: ${major}.x`
     )

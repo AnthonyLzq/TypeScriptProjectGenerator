@@ -1,6 +1,6 @@
 FROM node:26-alpine
 
-RUN npm install -g pnpm
+RUN npm install -g pnpm@12
 
 WORKDIR /app
 
