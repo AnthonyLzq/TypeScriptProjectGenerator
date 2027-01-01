@@ -28,7 +28,7 @@ tpg
 - **Test Framework Choice**: Interactive selection between Jest and Vitest
 - **Modern Standards**: ES2022 target with strict TypeScript configuration  
 - **Enhanced Validation**: Strict project name validation (lowercase, numbers, hyphens)
-- **Node.js v18+**: Required for optimal performance and modern features
+- **Node.js v18+**: Required by v7.0.0, see [Prerequisites](#prerequisites) for the current minimum
 - **Biome Integration**: Ultra-fast linting and formatting out of the box
 
 ## Generated Project Features
@@ -125,7 +125,7 @@ After generation, `git` will be initialized and dependencies will be installed b
 
 ## Prerequisites
 
-- **Node.js v18 or higher** - Required for optimal performance and modern features
+- **Node.js v22.12+, v24 or v26+** - LTS versions that are still maintained
 - **Internet connection** - For installing packages and fetching license content
 - **Git** - For repository initialization
 
@@ -177,7 +177,7 @@ If you're upgrading from a previous version of TPG:
 - **ESLint → Biome**: Projects now use Biome for faster linting and formatting
 - **Jest vs Vitest**: New projects can choose their preferred test framework
 - **ES2022**: Updated TypeScript target for modern JavaScript features
-- **Node.js v18+**: Minimum version requirement for security and performance
+- **Node.js v22.12+, v24 or v26+**: Versions out of LTS maintenance are no longer supported
 
 ## Contributing
 

@@ -11,6 +11,36 @@ const require = createRequire(import.meta.url)
 const main = require('../lib')
 const execAsync = promisify(exec)
 
+describe('Testing the supported Node.js versions', () => {
+  // Starts the CLI as if it ran on the given version, without answering prompts
+  const startWith = version =>
+    execAsync(
+      `node -e "Object.defineProperty(process, 'version', { value: '${version}' }); require('./bin')" < /dev/null`,
+      { cwd: join(__dirname, '..') }
+    )
+
+  it.each(['v18.20.8', 'v20.20.2', 'v22.11.0', 'v23.11.1', 'v25.9.0'])(
+    'Should reject %s',
+    async version => {
+      await expect(startWith(version)).rejects.toMatchObject({
+        code: 1,
+        stderr: expect.stringContaining(
+          `TPG requires Node.js 22.12+, 24 or 26+. Current version: ${version}`
+        )
+      })
+    }
+  )
+
+  it.each(['v22.12.0', 'v24.0.0', 'v26.0.0', 'v27.0.0'])(
+    'Should accept %s',
+    async version => {
+      const { stderr } = await startWith(version)
+
+      expect(stderr).not.toContain('TPG requires Node.js')
+    }
+  )
+})
+
 describe('Testing TPG with Jest Framework', () => {
   let config
 
@@ -85,6 +115,20 @@ describe('Testing TPG with Jest Framework', () => {
       true
     )
     expect(existsSync(join(__dirname, '../example-jest/tsconfig.json'))).toBe(true)
+  })
+
+  it('Should use the current Node.js version in the workflows and Docker', () => {
+    const major = process.versions.node.split('.')[0]
+    const read = file =>
+      readFileSync(join(__dirname, '../example-jest', file), 'utf8')
+
+    expect(read('Dockerfile')).toContain(`FROM node:${major}-alpine`)
+    expect(read('.github/workflows/lint.yml')).toContain(
+      `node-version: ${major}.x`
+    )
+    expect(read('.github/workflows/test.yml')).toContain(
+      `node-version: ${major}.x`
+    )
   })
 
   it('Should generate Jest configuration correctly', async () => {
