@@ -266,7 +266,7 @@ describe('Testing TPG with Jest Framework', () => {
   it('Should have a valid LICENSE file', async () => {
     const license = readFileSync(join(__dirname, '../example-jest/LICENSE'), 'utf8')
 
-    expect(license).toContain('MIT License')
+    expect(license).toMatch(/^MIT License\n/)
     expect(license).toContain(
       `Copyright (c) ${new Date().getFullYear()} AnthonyLzq`
     )
