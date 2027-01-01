@@ -149,6 +149,8 @@ The interactive CLI will guide you through the complete setup process with moder
 
 ## Generated Dependencies
 
+Dependencies are installed at the latest version within a pinned range, so a new major release cannot break a freshly generated project.
+
 ### Core Dependencies (Always Included)
 
 - [`@biomejs/biome`](https://www.npmjs.com/package/@biomejs/biome) - Modern linter and formatter
@@ -157,18 +159,18 @@ The interactive CLI will guide you through the complete setup process with moder
 - [`nodemon`](https://www.npmjs.com/package/nodemon) - Development file watcher
 - [`ts-node`](https://www.npmjs.com/package/ts-node) - TypeScript execution for Node.js
 - [`tsconfig-paths`](https://www.npmjs.com/package/tsconfig-paths) - Path mapping support
-- [`typescript`](https://www.npmjs.com/package/typescript) - TypeScript compiler
+- [`typescript`](https://www.npmjs.com/package/typescript) - TypeScript compiler (v6, the latest major supported by `ts-node` and `ts-jest`)
 
 ### Test Framework Dependencies
 
 **When choosing Jest:**
-- [`@jest/types`](https://www.npmjs.com/package/@jest/types)
 - [`@types/jest`](https://www.npmjs.com/package/@types/jest)
 - [`jest`](https://www.npmjs.com/package/jest)
 - [`ts-jest`](https://www.npmjs.com/package/ts-jest)
 
 **When choosing Vitest:**
 - [`vitest`](https://www.npmjs.com/package/vitest)
+- [`vite`](https://www.npmjs.com/package/vite) - Required by `vitest`
 
 ## 🔄 Migration from Older Versions
 

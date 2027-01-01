@@ -1,15 +1,114 @@
 import { exec } from 'node:child_process'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 
 import prompts from 'prompts'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 const require = createRequire(import.meta.url)
 const main = require('../lib')
 const execAsync = promisify(exec)
+
+// Runs a command inside a generated project, as its user would: without the
+// variables this Vitest process sets for itself. Rejects on a non-zero exit.
+const runIn = async (projectName, command) => {
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(
+      ([key]) => !/^(VITEST|TEST$|NODE_ENV$|npm_)/.test(key)
+    )
+  )
+  const { stdout, stderr } = await execAsync(command, {
+    cwd: join(__dirname, '..', projectName),
+    env
+  })
+
+  return `${stdout}${stderr}`
+}
+
+// Every command a generated project ships must work right after generation
+const itShouldWorkOutOfTheBox = (projectName, getInstallErrors) => {
+  it('Should install its dependencies without errors', () => {
+    expect(getInstallErrors()).toStrictEqual([])
+  })
+
+  it('Should build', async () => {
+    await runIn(projectName, 'npm run build')
+    expect(await runIn(projectName, 'node dist/index.js')).toContain(
+      'Thanks for using TPG!'
+    )
+  })
+
+  it('Should have a lint config without errors, warnings or notices', async () => {
+    const output = await runIn(projectName, 'npx biome check src/ biome.json')
+
+    expect(output).toContain('No fixes applied')
+    expect(output).not.toMatch(/deprecated|schema version|migrate/i)
+  })
+
+  it('Should pass its own tests', async () => {
+    await runIn(projectName, 'npm run test:ci')
+    await runIn(projectName, 'npm run test:local')
+  })
+
+  it('Should run with the start and dev commands', async () => {
+    const { nodemonConfig } = JSON.parse(
+      readFileSync(join(__dirname, '..', projectName, 'package.json'), 'utf8')
+    )
+
+    expect(await runIn(projectName, 'npm run start')).toContain(
+      'Thanks for using TPG!'
+    )
+    expect(await runIn(projectName, nodemonConfig.exec)).toContain(
+      'Thanks for using TPG!'
+    )
+  })
+
+  // tsc and ts-node must agree on the types of a package that ships different
+  // ones for import and require, and both must resolve imports from src
+  it('Should resolve bare and dual-package imports', async () => {
+    const files = {
+      'node_modules/dual/package.json': JSON.stringify({
+        name: 'dual',
+        version: '1.0.0',
+        exports: {
+          import: { types: './i.d.mts', default: './i.mjs' },
+          require: { types: './i.d.cts', default: './i.cjs' }
+        },
+        main: './i.cjs',
+        types: './i.d.cts'
+      }),
+      'node_modules/dual/i.d.cts': 'export declare const cjs: number',
+      'node_modules/dual/i.cjs': 'exports.cjs = 1',
+      'node_modules/dual/i.d.mts': 'export declare const esm: number',
+      'node_modules/dual/i.mjs': 'export const esm = 1',
+      'src/utils/two.ts': 'export const two = 2',
+      'src/probe.ts': `import { cjs } from 'dual'
+import { two } from 'utils/two'
+
+console.log('sum', cjs + two)`
+    }
+
+    for (const [file, content] of Object.entries(files)) {
+      const path = join(__dirname, '..', projectName, file)
+
+      mkdirSync(join(path, '..'), { recursive: true })
+      writeFileSync(path, content)
+    }
+
+    await runIn(projectName, 'npx tsc --noEmit')
+    expect(await runIn(projectName, 'npx ts-node src/probe.ts')).toContain(
+      'sum 3'
+    )
+  })
+
+  it('Should send the TypeScript config to the Docker build', () => {
+    expect(
+      readFileSync(join(__dirname, '..', projectName, '.dockerignore'), 'utf8')
+    ).not.toContain('tsconfig')
+  })
+}
 
 describe('Testing the supported Node.js versions', () => {
   // Starts the CLI as if it ran on the given version, without answering prompts
@@ -43,6 +142,7 @@ describe('Testing the supported Node.js versions', () => {
 
 describe('Testing TPG with Jest Framework', () => {
   let config
+  let installErrors
 
   beforeAll(async () => {
     process.env.NODE_ENV = ''
@@ -59,13 +159,18 @@ describe('Testing TPG with Jest Framework', () => {
       'jest', // testFramework
       'src/index.ts'
     ])
+    const errorSpy = vi.spyOn(console, 'error')
     config = await main()
+    installErrors = errorSpy.mock.calls.flat().map(String)
+    errorSpy.mockRestore()
   }, 240_000)
 
   afterAll(async () => {
     // Clean up the generated example folder
     await execAsync('rm -rf example-jest').catch(() => {}) // Ignore if doesn't exist
   })
+
+  itShouldWorkOutOfTheBox('example-jest', () => installErrors)
 
   it('Should get a valid config with Jest', async () => {
     expect(config).toStrictEqual({
@@ -170,6 +275,7 @@ describe('Testing TPG with Jest Framework', () => {
 
 describe('Testing TPG with Vitest Framework', () => {
   let vitestConfig
+  let installErrors
 
   beforeAll(async () => {
     process.env.NODE_ENV = ''
@@ -186,13 +292,18 @@ describe('Testing TPG with Vitest Framework', () => {
       'vitest', // testFramework
       'src/index.ts'
     ])
+    const errorSpy = vi.spyOn(console, 'error')
     vitestConfig = await main()
+    installErrors = errorSpy.mock.calls.flat().map(String)
+    errorSpy.mockRestore()
   }, 240_000)
 
   afterAll(async () => {
     // Clean up the generated example folder
     await execAsync('rm -rf example-vitest').catch(() => {}) // Ignore if doesn't exist
   })
+
+  itShouldWorkOutOfTheBox('example-vitest', () => installErrors)
 
   it('Should get a valid config with Vitest', async () => {
     expect(vitestConfig).toStrictEqual({

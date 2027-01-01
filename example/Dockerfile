@@ -1,6 +1,6 @@
-FROM node:22-alpine
+FROM node:26-alpine
 
-RUN corepack enable
+RUN npm install -g pnpm
 
 WORKDIR /app
 

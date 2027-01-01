@@ -14,7 +14,6 @@ coverage
 biome.json
 .biomeignore
 jest.config.ts
-tsconfig*.json
 .env.example
 
 # Documentation
