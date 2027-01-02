@@ -1,4 +1,4 @@
-import { exec } from 'node:child_process'
+import { exec, spawn } from 'node:child_process'
 import {
   existsSync,
   mkdirSync,
@@ -10,7 +10,7 @@ import {
 } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { delimiter, join } from 'node:path'
 import { promisify } from 'node:util'
 
 import prompts from 'prompts'
@@ -34,20 +34,55 @@ const yarn = require('../lib/src/functions/yarn')
 const { devPackages } = require('../lib/src/utils')
 const execAsync = promisify(exec)
 
-// Runs a command inside a generated project, as its user would: without the
-// variables this Vitest process sets for itself. Rejects on a non-zero exit.
-const runIn = async (projectName, command) => {
-  const env = Object.fromEntries(
+// Windows keeps the files of a process locked for a while after it ends
+const remove = path =>
+  rmSync(path, { recursive: true, force: true, maxRetries: 10 })
+
+const isWindows = process.platform === 'win32'
+
+// For the tests that replace a program with a shell script
+const describeUnix = describe.skipIf(isWindows)
+
+// To run a command inside a generated project, as its user would: without the
+// variables this Vitest process sets for itself
+const getOptions = projectName => ({
+  cwd: join(__dirname, '..', projectName),
+  env: Object.fromEntries(
     Object.entries(process.env).filter(
       ([key]) => !/^(VITEST|TEST$|NODE_ENV$|npm_)/.test(key)
     )
   )
-  const { stdout, stderr } = await execAsync(command, {
-    cwd: join(__dirname, '..', projectName),
-    env
-  })
+})
+
+// Rejects on a non-zero exit. To run a program of the project, use `npx -c`: in
+// Windows, `npx` does not find the ones installed by pnpm and yarn
+const runIn = async (projectName, command) => {
+  const { stdout, stderr } = await execAsync(command, getOptions(projectName))
 
   return `${stdout}${stderr}`
+}
+
+// For the commands that never end: stops them once they print the text
+const runUntil = async (projectName, command, text) => {
+  const child = spawn(command, {
+    ...getOptions(projectName),
+    shell: true,
+    detached: !isWindows
+  })
+  let output = ''
+
+  for (const stream of [child.stdout, child.stderr])
+    stream.on('data', data => {
+      output += data
+    })
+
+  try {
+    await vi.waitFor(() => expect(output).toContain(text), 60_000)
+  } finally {
+    // With the processes that it started
+    if (isWindows) await execAsync(`taskkill /pid ${child.pid} /T /F`)
+    else process.kill(-child.pid)
+  }
 }
 
 // Every command a generated project ships must work right after generation
@@ -64,7 +99,10 @@ const itShouldWorkOutOfTheBox = (projectName, getInstallErrors) => {
   })
 
   it('Should have a lint config without errors, warnings or notices', async () => {
-    const output = await runIn(projectName, 'npx biome check src/ biome.json')
+    const output = await runIn(
+      projectName,
+      'npx -c "biome check src/ biome.json"'
+    )
 
     expect(output).toContain('No fixes applied')
     expect(output).not.toMatch(/deprecated|schema version|migrate/i)
@@ -76,16 +114,10 @@ const itShouldWorkOutOfTheBox = (projectName, getInstallErrors) => {
   })
 
   it('Should run with the start and dev commands', async () => {
-    const { nodemonConfig } = JSON.parse(
-      readFileSync(join(__dirname, '..', projectName, 'package.json'), 'utf8')
-    )
-
     expect(await runIn(projectName, 'npm run start')).toContain(
       'Thanks for using TPG!'
     )
-    expect(await runIn(projectName, nodemonConfig.exec)).toContain(
-      'Thanks for using TPG!'
-    )
+    await runUntil(projectName, 'npm run dev', 'Thanks for using TPG!')
   })
 
   // tsc, tsx and the test framework must all understand the same code
@@ -135,10 +167,10 @@ it('resolves imports from src', () => {
     await runIn(projectName, 'npm run build')
     await runIn(projectName, 'npm run typecheck')
     await runIn(projectName, 'npm run test:ci')
-    expect(await runIn(projectName, 'npx tsx src/probe.ts')).toContain(
+    expect(await runIn(projectName, 'npx -c "tsx src/probe.ts"')).toContain(
       'sum cjs 3'
     )
-    expect(await runIn(projectName, 'npx tsx src/iterable.ts')).toContain(
+    expect(await runIn(projectName, 'npx -c "tsx src/iterable.ts"')).toContain(
       'iterable 1 2'
     )
     expect(await runIn(projectName, 'node dist/iterable.js')).toContain(
@@ -178,11 +210,16 @@ it('resolves imports from src', () => {
 
 describe('Testing the supported Node.js versions', () => {
   // Starts the CLI as if it ran on the given version, without answering prompts
-  const startWith = version =>
-    execAsync(
-      `node -e "Object.defineProperty(process, 'version', { value: '${version}' }); require('./bin')" < /dev/null`,
+  const startWith = version => {
+    const result = execAsync(
+      `node -e "Object.defineProperty(process, 'version', { value: '${version}' }); require('./bin')"`,
       { cwd: join(__dirname, '..') }
     )
+
+    result.child.stdin.end()
+
+    return result
+  }
 
   it.each(['v20.20.2', 'v22.24.0', 'v23.11.1', 'v24.10.0', 'v25.9.0'])(
     'Should reject %s',
@@ -204,6 +241,41 @@ describe('Testing the supported Node.js versions', () => {
       expect(stderr).not.toContain('TPG requires Node.js')
     }
   )
+})
+
+describe('Testing a project whose folder already exists', () => {
+  const projectName = 'example-existing'
+  const root = join(__dirname, '..', projectName)
+
+  beforeEach(() => remove(root))
+  afterAll(() => remove(root))
+
+  it('Should not write anything', async () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+
+    mkdirSync(root)
+    writeFileSync(join(root, 'README.md'), 'mine')
+    await installation({
+      author: 'AnthonyLzq',
+      email: 'sluzquinosa@uni.pe',
+      license: 'mit',
+      licenseYear: '2027',
+      projectName,
+      mainFile: 'src/index.ts',
+      manager: 'npm i',
+      projectDescription: 'This is an example',
+      version: '0.1.0',
+      ghat: true,
+      testFramework: 'vitest'
+    })
+
+    const [[error]] = errorSpy.mock.calls
+
+    errorSpy.mockRestore()
+    expect(error.code).toBe('EEXIST')
+    expect(readdirSync(root)).toStrictEqual(['README.md'])
+    expect(readFileSync(join(root, 'README.md'), 'utf8')).toBe('mine')
+  })
 })
 
 describe('Testing the versions of the generated dependencies', () => {
@@ -305,10 +377,10 @@ describe('Testing the versions forced in the Jest projects', () => {
   }
 
   beforeEach(() => {
-    rmSync(root, { recursive: true, force: true })
+    remove(root)
     mkdirSync(root)
   })
-  afterAll(() => rmSync(root, { recursive: true, force: true }))
+  afterAll(() => remove(root))
 
   it.each([
     {
@@ -361,29 +433,22 @@ describe('Testing the versions forced in the Jest projects', () => {
 describe('Testing the versions forced when Jest is updated', () => {
   const projectName = 'example-future'
   const root = join(__dirname, '..', projectName)
-  const packed = mkdtempSync(join(tmpdir(), 'tpg-future-'))
 
   // A jest-config that only has the given dependency
   const installWith = async (manager, range) => {
-    const folder = join(packed, 'package')
     const yarn = `npx --yes ${devPackages.yarn}`
 
-    for (const path of [root, folder]) {
-      rmSync(path, { recursive: true, force: true })
-      mkdirSync(path)
-    }
+    remove(root)
+    mkdirSync(join(root, 'package'), { recursive: true })
     writeFileSync(
-      join(folder, 'package.json'),
+      join(root, 'package/package.json'),
       JSON.stringify({
         name: 'jest-config',
         version: '99.0.0',
         dependencies: { glob: range }
       })
     )
-    await execAsync('npm pack --pack-destination ..', { cwd: folder })
-
-    const file = `file:${join(packed, 'jest-config-99.0.0.tgz')}`
-
+    await runIn(projectName, 'npm pack ./package')
     await packageJson({
       author: 'AnthonyLzq <sluzquinosa@uni.pe>',
       projectName,
@@ -399,7 +464,7 @@ describe('Testing the versions forced when Jest is updated', () => {
     writeFileSync(join(root, 'yarn.lock'), '')
     await runIn(
       projectName,
-      `${manager.replace('yarn', yarn)} -D "jest-config@${file}"`
+      `${manager.replace('yarn', yarn)} -D "jest-config@file:./jest-config-99.0.0.tgz"`
     )
 
     // In a new process, because Node.js caches the files of the previous one
@@ -411,10 +476,7 @@ describe('Testing the versions forced when Jest is updated', () => {
     return version.split('.')[0]
   }
 
-  afterAll(() => {
-    rmSync(root, { recursive: true, force: true })
-    rmSync(packed, { recursive: true, force: true })
-  })
+  afterAll(() => remove(root))
 
   it.each(['npm i', 'yarn add', 'pnpm i'])(
     'Should replace the vulnerable version, but not others, with %s',
@@ -428,8 +490,7 @@ describe('Testing the versions forced when Jest is updated', () => {
 
 describe('Testing the generated GitHub workflows', () => {
   const projectName = 'example-ghat'
-  const removeProject = () =>
-    execAsync(`rm -rf ${projectName}`, { cwd: join(__dirname, '..') })
+  const removeProject = () => remove(join(__dirname, '..', projectName))
 
   beforeEach(removeProject)
   afterAll(removeProject)
@@ -494,7 +555,7 @@ describe('Testing the generated GitHub workflows', () => {
   )
 })
 
-describe('Testing the pnpm version used by the workflows and Docker', () => {
+describeUnix('Testing the pnpm version of the workflows and Docker', () => {
   const projectName = 'example-pnpm'
   const root = join(__dirname, '..', projectName)
   const bin = mkdtempSync(join(tmpdir(), 'tpg-pnpm-'))
@@ -539,10 +600,10 @@ describe('Testing the pnpm version used by the workflows and Docker', () => {
         readFileSync(join(root, file), 'utf8').match(/npm install -g (\S+)/)[1]
     )
 
-  beforeEach(() => rmSync(root, { recursive: true, force: true }))
+  beforeEach(() => remove(root))
   afterAll(() => {
-    rmSync(root, { recursive: true, force: true })
-    rmSync(bin, { recursive: true, force: true })
+    remove(root)
+    remove(bin)
   })
 
   it.each([
@@ -642,7 +703,7 @@ describe('Testing TPG with Jest Framework', () => {
 
   afterAll(async () => {
     // Clean up the generated example folder
-    await execAsync('rm -rf example-jest').catch(() => {}) // Ignore if doesn't exist
+    remove(join(__dirname, '../example-jest'))
   })
 
   itShouldWorkOutOfTheBox('example-jest', () => installErrors)
@@ -851,7 +912,7 @@ it('hoists the mocks', () => expect(now()).toBe(50))`
     mkdirSync(out)
     writeFileSync(join(out, 'file.txt'), '')
     await runIn('example-jest', 'pnpm add -D rimraf@3')
-    await runIn('example-jest', 'npx rimraf "out/*"')
+    await runIn('example-jest', 'pnpm exec rimraf "out/*"')
     expect(readdirSync(out)).toStrictEqual([])
   })
 
@@ -877,9 +938,12 @@ describe('Testing TPG with yarn', () => {
 
   // The only yarn of the system is the 1, which is the one that most users have
   beforeAll(async () => {
-    rmSync(root, { recursive: true, force: true })
+    remove(root)
     await execAsync(`npm i --prefix "${bin}" yarn@1`)
-    vi.stubEnv('PATH', `${join(bin, 'node_modules/.bin')}:${process.env.PATH}`)
+    vi.stubEnv(
+      'PATH',
+      `${join(bin, 'node_modules/.bin')}${delimiter}${process.env.PATH}`
+    )
     const errorSpy = vi.spyOn(console, 'error')
 
     await installation({
@@ -901,8 +965,8 @@ describe('Testing TPG with yarn', () => {
 
   afterAll(() => {
     vi.unstubAllEnvs()
-    rmSync(root, { recursive: true, force: true })
-    rmSync(bin, { recursive: true, force: true })
+    remove(root)
+    remove(bin)
   })
 
   itShouldWorkOutOfTheBox(projectName, () => installErrors)
@@ -960,7 +1024,7 @@ describe('Testing TPG with yarn', () => {
 
 describe('Testing TPG with yarn inside a project that uses another one', () => {
   const parent = join(__dirname, '../example-parent')
-  const removeParent = () => rmSync(parent, { recursive: true, force: true })
+  const removeParent = () => remove(parent)
 
   beforeEach(removeParent)
   afterAll(removeParent)
@@ -979,8 +1043,10 @@ describe('Testing TPG with yarn inside a project that uses another one', () => {
     writeFileSync(join(parent, 'child/package.json'), '{ "name": "child" }')
     await yarn(projectName, 'yarn add')
 
+    const [release] = readdirSync(join(parent, 'child/.yarn/releases'))
+
     expect(
-      await runIn(projectName, 'node .yarn/releases/yarn-*.cjs --version')
+      await runIn(projectName, `node .yarn/releases/${release} --version`)
     ).toMatch(new RegExp(`^${major}\\.`))
   })
 })
@@ -1012,7 +1078,7 @@ describe('Testing TPG with Vitest Framework', () => {
 
   afterAll(async () => {
     // Clean up the generated example folder
-    await execAsync('rm -rf example-vitest').catch(() => {}) // Ignore if doesn't exist
+    remove(join(__dirname, '../example-vitest'))
   })
 
   itShouldWorkOutOfTheBox('example-vitest', () => installErrors)
