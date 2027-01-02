@@ -3,6 +3,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync
@@ -249,31 +250,30 @@ describe('Testing the versions of the generated dependencies', () => {
     }
   )
 
-  // If it fails, remove from lib/template the overrides it lists: the packages
-  // that need them already accept a fixed version
+  // If it fails, remove from lib/template the overrides it lists: those packages
+  // already accept a fixed version
   it('Should not override versions without a reason', () => {
     const { overrides } = readTemplate('package.json')
     const { packages } = readTemplate('package-lock.json')
     const getMajor = range =>
-      Math.max(...[...range.matchAll(/(\d+)\.\d+/g)].map(([, major]) => major))
-    const isNeeded = (name, version, parent) =>
-      Object.entries(packages).some(
-        ([path, { dependencies = {} }]) =>
-          (!parent || path.endsWith(`node_modules/${parent}`)) &&
-          name in dependencies &&
-          getMajor(dependencies[name]) < getMajor(version)
-      )
+      Math.max(...range.split('||').map(part => Number(part.match(/\d+/)[0])))
+    const entries = Object.entries(overrides).flatMap(([parent, versions]) =>
+      Object.entries(versions).map(([name, version]) => ({
+        parent,
+        name,
+        version
+      }))
+    )
 
-    expect(Object.keys(overrides)).not.toHaveLength(0)
+    expect(entries).not.toHaveLength(0)
     expect(
-      Object.entries(overrides).flatMap(([name, value]) =>
-        typeof value === 'string'
-          ? isNeeded(name, value)
-            ? []
-            : name
-          : Object.keys(value).filter(
-              dependency => !isNeeded(dependency, value[dependency], name)
-            )
+      entries.filter(
+        ({ parent, name, version }) =>
+          !Object.entries(packages).some(
+            ([path, { dependencies }]) =>
+              path.endsWith(`node_modules/${parent}`) &&
+              getMajor(dependencies[name]) < getMajor(version)
+          )
       )
     ).toStrictEqual([])
   })
@@ -317,15 +317,23 @@ describe('Testing the versions forced in the Jest projects', () => {
       manager: 'npm i',
       field: 'overrides',
       expected: {
-        glob: expect.any(String),
-        'test-exclude': { minimatch: expect.any(String) }
+        '@jest/reporters': { glob: expect.any(String) },
+        'jest-config': { glob: expect.any(String) },
+        'jest-runtime': { glob: expect.any(String) },
+        'test-exclude': {
+          glob: expect.any(String),
+          minimatch: expect.any(String)
+        }
       }
     },
     {
       manager: 'yarn add',
       field: 'resolutions',
       expected: {
-        glob: expect.any(String),
+        '**/@jest/reporters/glob': expect.any(String),
+        '**/jest-config/glob': expect.any(String),
+        '**/jest-runtime/glob': expect.any(String),
+        '**/test-exclude/glob': expect.any(String),
         '**/test-exclude/minimatch': expect.any(String)
       }
     }
@@ -512,7 +520,10 @@ exit 0
       expect(resolutions).toStrictEqual(
         file === 'package.json'
           ? {
-              glob: expect.any(String),
+              '@jest/reporters>glob': expect.any(String),
+              'jest-config>glob': expect.any(String),
+              'jest-runtime>glob': expect.any(String),
+              'test-exclude>glob': expect.any(String),
               'test-exclude>minimatch': expect.any(String)
             }
           : undefined
@@ -520,7 +531,7 @@ exit 0
 
       if (file !== 'package.json')
         expect(readFileSync(join(root, file), 'utf8')).toMatch(
-          /^overrides:\n {2}glob: .+\n {2}test-exclude>minimatch: .+$/m
+          /^overrides:\n {2}'@jest\/reporters>glob': .+\n(.+\n)+ {2}'test-exclude>minimatch': .+$/m
         )
     }
   )
@@ -764,6 +775,17 @@ it('hoists the mocks', () => expect(now()).toBe(50))`
     expect(testFile).toContain("describe('example-jest'")
     expect(testFile).toContain("jest.spyOn(console, 'log')")
     expect(testFile).toContain("require('../src')")
+  })
+
+  // rimraf 3 needs glob 7, whose API is not the one of the version forced for Jest
+  it('Should allow other versions of glob in the rest of the project', async () => {
+    const out = join(__dirname, '../example-jest/out')
+
+    mkdirSync(out)
+    writeFileSync(join(out, 'file.txt'), '')
+    await runIn('example-jest', 'pnpm add -D rimraf@3')
+    await runIn('example-jest', 'npx rimraf "out/*"')
+    expect(readdirSync(out)).toStrictEqual([])
   })
 
   it('Should have a valid LICENSE file', async () => {

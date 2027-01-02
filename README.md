@@ -180,7 +180,7 @@ Jest only supports the standard decorators. If you enable `experimentalDecorator
 
 The ranges live in [`lib/template`](lib/template/package.json), where GitHub can report their vulnerabilities. Every month, Dependabot proposes updating them, and the CI generates and runs a project with each test framework to verify the new ranges.
 
-Its `overrides` replace vulnerable versions that Jest still requires. Projects with Jest include them: in `overrides` with npm, in `resolutions` with yarn and pnpm 10 or older, and in `pnpm-workspace.yaml` with newer versions of pnpm.
+Its `overrides` replace vulnerable versions that the packages of Jest still require. Projects with Jest include them: in `overrides` with npm, in `resolutions` with yarn 1 and pnpm 10 or older, and in `pnpm-workspace.yaml` with newer versions of pnpm. They do not affect the other packages of the project.
 
 ## 🔄 Migration from Older Versions
 

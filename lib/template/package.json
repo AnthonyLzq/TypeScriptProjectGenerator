@@ -21,8 +21,17 @@
     "vitest": "^5.1.2"
   },
   "overrides": {
-    "glob": "^15.0.14",
+    "@jest/reporters": {
+      "glob": "^15.0.14"
+    },
+    "jest-config": {
+      "glob": "^15.0.14"
+    },
+    "jest-runtime": {
+      "glob": "^15.0.14"
+    },
     "test-exclude": {
+      "glob": "^15.0.14",
       "minimatch": "^11.0.8"
     }
   }
