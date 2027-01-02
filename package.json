@@ -11,7 +11,7 @@
     "rm": "if [ -d \"example\" ]; then rm -rf example; fi",
     "rm:git": "rm -rf example/.git",
     "lint": "biome check --write lib/",
-    "release": "standard-version",
+    "release": "commit-and-tag-version",
     "version": "npm run release && git add ."
   },
   "bin": {
@@ -30,9 +30,18 @@
   "devDependencies": {
     "@biomejs/biome": "^2.6.12",
     "@types/prompts": "2.4.9",
+    "commit-and-tag-version": "13.6.3",
     "dotenv": "18.0.10",
-    "standard-version": "9.5.0",
+    "np": "12.1.1",
     "vitest": "^5.1.2"
+  },
+  "overrides": {
+    "external-editor": {
+      "tmp": "^0.2.6"
+    },
+    "ignore-walk": {
+      "minimatch": "^11.0.8"
+    }
   },
   "repository": {
     "type": "git",
@@ -59,7 +68,7 @@
     "!lib/template/package-lock.json",
     "bin"
   ],
-  "standard-version": {
+  "commit-and-tag-version": {
     "skip": {
       "tag": true,
       "commit": true,
