@@ -1,6 +1,32 @@
 # Changelog
 
-All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
+All notable changes to this project will be documented in this file. See [commit-and-tag-version](https://github.com/absolute-version/commit-and-tag-version) for commit guidelines.
+
+## [8.0.0](https://github.com/AnthonyLzq/TypeScriptProjectGenerator/compare/v7.0.0...v8.0.0) (2027-01-02)
+
+### ⚠ BREAKING CHANGES
+
+* Node.js 18, 20, 22, 23 and 25 are no longer supported.
+* tpg requires Node.js 24.11+ or 26+. Generated projects target
+  ES2023 and use Node.js 26 in Docker and in the workflows, instead of the
+  version that runs tpg. Jest does not check types anymore, the typecheck script
+  does.
+* use yarn 4 instead of yarn 1 in the generated projects
+
+### Features
+
+* generate projects with TypeScript 7 and Node.js 26 ([f4bafa9](https://github.com/AnthonyLzq/TypeScriptProjectGenerator/commit/f4bafa9dbb058fadac68108bb20229b15a5d05bc))
+* support only maintained Node.js LTS versions ([56f95e8](https://github.com/AnthonyLzq/TypeScriptProjectGenerator/commit/56f95e83e8fcd83b911d392b540b3afef0f35378))
+* use yarn 4 instead of yarn 1 in the generated projects ([c13800e](https://github.com/AnthonyLzq/TypeScriptProjectGenerator/commit/c13800e2b5553533152323a885505d3ab4668983))
+
+### Bug Fixes
+
+* generate Jest projects without known vulnerabilities ([eb4ad8b](https://github.com/AnthonyLzq/TypeScriptProjectGenerator/commit/eb4ad8be9dadf7089a1cfd2f6fd8d0dd486c8ec0))
+* generate projects on Windows ([00a0e25](https://github.com/AnthonyLzq/TypeScriptProjectGenerator/commit/00a0e25de0b9930e2d1d3518bfa220b960d099fd)), closes [#35](https://github.com/AnthonyLzq/TypeScriptProjectGenerator/issues/35)
+* generate projects that install, build and lint cleanly ([b39fe0e](https://github.com/AnthonyLzq/TypeScriptProjectGenerator/commit/b39fe0e9e7dc7efb3fa11683837119bc2f9be691))
+* make the generated GitHub workflows run ([dad9deb](https://github.com/AnthonyLzq/TypeScriptProjectGenerator/commit/dad9deb4736f944fc6ac0e96cbebd0bea5f7b268))
+* remove leftover markup from the generated license ([a2cda2a](https://github.com/AnthonyLzq/TypeScriptProjectGenerator/commit/a2cda2ac4296d7bff9f0896fa15a02d9ea8cfd08))
+* run the dev command on Windows with pnpm and yarn ([6c4ce75](https://github.com/AnthonyLzq/TypeScriptProjectGenerator/commit/6c4ce752307c25d9607b70ddf74f0372eff67859))
 
 ## [7.0.0](https://github.com/AnthonyLzq/typescript-project-generator/compare/v6.1.0...v7.0.0) (2025-07-28)
 
