@@ -1,4 +1,4 @@
-import { exec } from 'node:child_process'
+import { exec, spawn } from 'node:child_process'
 import {
   existsSync,
   mkdirSync,
@@ -38,23 +38,51 @@ const execAsync = promisify(exec)
 const remove = path =>
   rmSync(path, { recursive: true, force: true, maxRetries: 10 })
 
-// For the tests that replace a program with a shell script
-const describeUnix = describe.skipIf(process.platform === 'win32')
+const isWindows = process.platform === 'win32'
 
-// Runs a command inside a generated project, as its user would: without the
-// variables this Vitest process sets for itself. Rejects on a non-zero exit.
-const runIn = async (projectName, command) => {
-  const env = Object.fromEntries(
+// For the tests that replace a program with a shell script
+const describeUnix = describe.skipIf(isWindows)
+
+// To run a command inside a generated project, as its user would: without the
+// variables this Vitest process sets for itself
+const getOptions = projectName => ({
+  cwd: join(__dirname, '..', projectName),
+  env: Object.fromEntries(
     Object.entries(process.env).filter(
       ([key]) => !/^(VITEST|TEST$|NODE_ENV$|npm_)/.test(key)
     )
   )
-  const { stdout, stderr } = await execAsync(command, {
-    cwd: join(__dirname, '..', projectName),
-    env
-  })
+})
+
+// Rejects on a non-zero exit. To run a program of the project, use `npx -c`: in
+// Windows, `npx` does not find the ones installed by pnpm and yarn
+const runIn = async (projectName, command) => {
+  const { stdout, stderr } = await execAsync(command, getOptions(projectName))
 
   return `${stdout}${stderr}`
+}
+
+// For the commands that never end: stops them once they print the text
+const runUntil = async (projectName, command, text) => {
+  const child = spawn(command, {
+    ...getOptions(projectName),
+    shell: true,
+    detached: !isWindows
+  })
+  let output = ''
+
+  for (const stream of [child.stdout, child.stderr])
+    stream.on('data', data => {
+      output += data
+    })
+
+  try {
+    await vi.waitFor(() => expect(output).toContain(text), 60_000)
+  } finally {
+    // With the processes that it started
+    if (isWindows) await execAsync(`taskkill /pid ${child.pid} /T /F`)
+    else process.kill(-child.pid)
+  }
 }
 
 // Every command a generated project ships must work right after generation
@@ -71,7 +99,10 @@ const itShouldWorkOutOfTheBox = (projectName, getInstallErrors) => {
   })
 
   it('Should have a lint config without errors, warnings or notices', async () => {
-    const output = await runIn(projectName, 'npx biome check src/ biome.json')
+    const output = await runIn(
+      projectName,
+      'npx -c "biome check src/ biome.json"'
+    )
 
     expect(output).toContain('No fixes applied')
     expect(output).not.toMatch(/deprecated|schema version|migrate/i)
@@ -83,16 +114,10 @@ const itShouldWorkOutOfTheBox = (projectName, getInstallErrors) => {
   })
 
   it('Should run with the start and dev commands', async () => {
-    const { nodemonConfig } = JSON.parse(
-      readFileSync(join(__dirname, '..', projectName, 'package.json'), 'utf8')
-    )
-
     expect(await runIn(projectName, 'npm run start')).toContain(
       'Thanks for using TPG!'
     )
-    expect(await runIn(projectName, nodemonConfig.exec)).toContain(
-      'Thanks for using TPG!'
-    )
+    await runUntil(projectName, 'npm run dev', 'Thanks for using TPG!')
   })
 
   // tsc, tsx and the test framework must all understand the same code
@@ -142,10 +167,10 @@ it('resolves imports from src', () => {
     await runIn(projectName, 'npm run build')
     await runIn(projectName, 'npm run typecheck')
     await runIn(projectName, 'npm run test:ci')
-    expect(await runIn(projectName, 'npx tsx src/probe.ts')).toContain(
+    expect(await runIn(projectName, 'npx -c "tsx src/probe.ts"')).toContain(
       'sum cjs 3'
     )
-    expect(await runIn(projectName, 'npx tsx src/iterable.ts')).toContain(
+    expect(await runIn(projectName, 'npx -c "tsx src/iterable.ts"')).toContain(
       'iterable 1 2'
     )
     expect(await runIn(projectName, 'node dist/iterable.js')).toContain(
@@ -887,7 +912,7 @@ it('hoists the mocks', () => expect(now()).toBe(50))`
     mkdirSync(out)
     writeFileSync(join(out, 'file.txt'), '')
     await runIn('example-jest', 'pnpm add -D rimraf@3')
-    await runIn('example-jest', 'npx rimraf "out/*"')
+    await runIn('example-jest', 'pnpm exec rimraf "out/*"')
     expect(readdirSync(out)).toStrictEqual([])
   })
 
