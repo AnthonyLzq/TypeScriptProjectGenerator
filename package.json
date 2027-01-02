@@ -67,12 +67,5 @@
     "lib",
     "!lib/template/package-lock.json",
     "bin"
-  ],
-  "commit-and-tag-version": {
-    "skip": {
-      "tag": true,
-      "commit": true,
-      "bump": true
-    }
-  }
+  ]
 }

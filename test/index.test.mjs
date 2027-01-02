@@ -1,5 +1,6 @@
 import { exec, spawn } from 'node:child_process'
 import {
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -241,6 +242,37 @@ describe('Testing the supported Node.js versions', () => {
       expect(stderr).not.toContain('TPG requires Node.js')
     }
   )
+})
+
+describe('Testing the release of this repository', () => {
+  const parent = mkdtempSync(join(tmpdir(), 'tpg-release-'))
+
+  afterAll(() => remove(parent))
+
+  // np changes the version and creates the commit and the tag, so it fails if
+  // commit-and-tag-version does it too. That happened in the folders with a dot in
+  // their name when its configuration was in package.json, which was ignored
+  it('Should only write the changelog in a folder with a dot', async () => {
+    const cwd = join(parent, 'tpg-8.0.0')
+    const cli = join(
+      __dirname,
+      '../node_modules/commit-and-tag-version/bin/cli.js'
+    )
+
+    mkdirSync(cwd)
+    for (const file of ['package.json', '.versionrc.json'])
+      cpSync(join(__dirname, '..', file), join(cwd, file))
+    await execAsync('git init', { cwd })
+    await execAsync(
+      'git -c user.name=tpg -c user.email=tpg@example.com -c commit.gpgsign=false commit --allow-empty -m "feat: first version"',
+      { cwd }
+    )
+
+    const { stdout } = await execAsync(`node "${cli}" --dry-run`, { cwd })
+
+    expect(stdout).toContain('outputting changes to CHANGELOG.md')
+    expect(stdout).not.toMatch(/bumping version|committing|tagging/)
+  })
 })
 
 describe('Testing a project whose folder already exists', () => {
