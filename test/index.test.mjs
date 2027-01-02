@@ -270,8 +270,9 @@ describe('Testing the versions of the generated dependencies', () => {
       entries.filter(
         ({ parent, name, version }) =>
           !Object.entries(packages).some(
-            ([path, { dependencies }]) =>
+            ([path, { dependencies = {} }]) =>
               path.endsWith(`node_modules/${parent}`) &&
+              name in dependencies &&
               getMajor(dependencies[name]) < getMajor(version)
           )
       )
