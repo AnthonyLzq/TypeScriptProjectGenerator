@@ -10,6 +10,7 @@
     "@biomejs/biome": "^2.6.12",
     "@types/jest": "^30.0.0",
     "@types/node": "^26.6.12",
+    "@yarnpkg/cli-dist": "^4.19.0",
     "babel-jest": "^30.5.2",
     "commit-and-tag-version": "^13.6.3",
     "dotenv": "^18.0.10",

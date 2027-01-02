@@ -331,11 +331,11 @@ describe('Testing the versions forced in the Jest projects', () => {
       manager: 'yarn add',
       field: 'resolutions',
       expected: {
-        '**/@jest/reporters/glob': expect.any(String),
-        '**/jest-config/glob': expect.any(String),
-        '**/jest-runtime/glob': expect.any(String),
-        '**/test-exclude/glob': expect.any(String),
-        '**/test-exclude/minimatch': expect.any(String)
+        '@jest/reporters/glob': expect.any(String),
+        'jest-config/glob': expect.any(String),
+        'jest-runtime/glob': expect.any(String),
+        'test-exclude/glob': expect.any(String),
+        'test-exclude/minimatch': expect.any(String)
       }
     }
   ])('Should be in $field with $manager', async args => {
@@ -385,7 +385,7 @@ describe('Testing the generated GitHub workflows', () => {
     {
       manager: 'yarn add',
       setup: [],
-      install: 'yarn install --frozen-lockfile',
+      install: 'yarn install --immutable',
       lockfile: 'yarn.lock',
       run: 'yarn'
     },
@@ -799,6 +799,96 @@ it('hoists the mocks', () => expect(now()).toBe(50))`
     expect(license).toContain(
       `Copyright (c) ${new Date().getFullYear()} AnthonyLzq`
     )
+  })
+})
+
+describe('Testing TPG with yarn', () => {
+  const projectName = 'example-yarn'
+  const root = join(__dirname, '..', projectName)
+  const bin = mkdtempSync(join(tmpdir(), 'tpg-yarn-'))
+  const read = file => readFileSync(join(root, file), 'utf8')
+  let installErrors
+
+  // The only yarn of the system is the 1, which is the one that most users have
+  beforeAll(async () => {
+    rmSync(root, { recursive: true, force: true })
+    await execAsync(`npm i --prefix "${bin}" yarn@1`)
+    vi.stubEnv('PATH', `${join(bin, 'node_modules/.bin')}:${process.env.PATH}`)
+    const errorSpy = vi.spyOn(console, 'error')
+
+    await installation({
+      author: 'AnthonyLzq',
+      email: 'sluzquinosa@uni.pe',
+      license: 'mit',
+      licenseYear: '2027',
+      projectName,
+      mainFile: 'src/index.ts',
+      manager: 'yarn add',
+      projectDescription: 'This is a yarn example',
+      version: '0.1.0',
+      ghat: true,
+      testFramework: 'jest'
+    })
+    installErrors = errorSpy.mock.calls.flat().map(String)
+    errorSpy.mockRestore()
+  }, 240_000)
+
+  afterAll(() => {
+    vi.unstubAllEnvs()
+    rmSync(root, { recursive: true, force: true })
+    rmSync(bin, { recursive: true, force: true })
+  })
+
+  itShouldWorkOutOfTheBox(projectName, () => installErrors)
+
+  it('Should use the yarn of lib/template, not the one of the system', async () => {
+    const { packages } = require('../lib/template/package-lock.json')
+    const [major] =
+      packages['node_modules/@yarnpkg/cli-dist'].version.split('.')
+
+    expect(await runIn(projectName, 'yarn --version')).toMatch(
+      new RegExp(`^${major}\\.`)
+    )
+  })
+
+  it('Should install and build with the commands of the CI and Docker', async () => {
+    await runIn(projectName, 'yarn install --immutable')
+    await runIn(projectName, 'yarn build')
+  })
+
+  // Without that file, the project would use the yarn of the system
+  it('Should only commit the files of yarn that every machine needs', async () => {
+    const files = await runIn(
+      projectName,
+      'git --git-dir=.git status --porcelain --untracked-files=all'
+    )
+
+    expect(existsSync(join(root, '.yarn/install-state.gz'))).toBe(true)
+    expect(files.match(/\.yarn.*/g)).toStrictEqual([
+      expect.stringMatching(/^\.yarn\/releases\/yarn-.+\.cjs$/),
+      '.yarnrc.yml'
+    ])
+  })
+
+  it('Should send yarn to the Docker build', () => {
+    const dockerfile = read('Dockerfile')
+
+    // The images do not ship yarn since node:26
+    expect(dockerfile).toMatch(/^RUN npm install -g @yarnpkg\/cli-dist@\d+$/m)
+    expect(dockerfile).toContain('COPY package*.json yarn.lock .yarnrc.yml ./')
+    expect(dockerfile).toContain('COPY .yarn/releases ./.yarn/releases')
+    expect(dockerfile).toContain('RUN yarn install --immutable')
+    expect(read('.dockerignore')).not.toMatch(/^\.yarn(\/releases|\/?\*?)?$/m)
+  })
+
+  it('Should install the versions forced in lib/template', () => {
+    const { overrides } = require('../lib/template/package.json')
+    const lock = read('yarn.lock')
+
+    for (const [name, version] of Object.entries(overrides['test-exclude']))
+      expect(lock).toContain(`${name}@npm:${version}`)
+    // The ones that Jest requires
+    expect(lock).not.toMatch(/^"(glob@npm:\^1[0-4]|minimatch@npm:\^10)/m)
   })
 })
 
