@@ -45,7 +45,7 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/AnthonyLzq/typescript-project-generator.git"
+    "url": "git+https://github.com/AnthonyLzq/TypeScriptProjectGenerator.git"
   },
   "keywords": [
     "TypeScript",
@@ -60,9 +60,9 @@
   "author": "AnthonyLzq",
   "license": "MIT",
   "bugs": {
-    "url": "https://github.com/AnthonyLzq/typescript-project-generator/issues"
+    "url": "https://github.com/AnthonyLzq/TypeScriptProjectGenerator/issues"
   },
-  "homepage": "https://github.com/AnthonyLzq/typescript-project-generator#readme",
+  "homepage": "https://github.com/AnthonyLzq/TypeScriptProjectGenerator#readme",
   "files": [
     "lib",
     "!lib/template/package-lock.json",
