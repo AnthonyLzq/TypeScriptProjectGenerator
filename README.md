@@ -4,10 +4,10 @@
 
 
 [![NPM version](https://img.shields.io/npm/v/typescript-project-generator.svg?style=flat)](https://www.npmjs.com/package/typescript-project-generator)
-[![GitHub license](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/AnthonyLzq/simba.js/blob/master/LICENSE)
+[![GitHub license](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/AnthonyLzq/TypeScriptProjectGenerator/blob/master/LICENSE)
 [![Code Style: Biome](https://img.shields.io/badge/code_style-biome-60a5fa.svg)](https://biomejs.dev/)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](https://reactjs.org/docs/how-to-contribute.html#your-first-pull-request)
-[![Lint](https://github.com/AnthonyLzq/typescript-project-generator/actions/workflows/lint.yml/badge.svg)](https://github.com/AnthonyLzq/typescript-project-generator/actions/workflows/lint.yml)
+[![Test](https://github.com/AnthonyLzq/TypeScriptProjectGenerator/actions/workflows/test.yml/badge.svg?branch=master)](https://github.com/AnthonyLzq/TypeScriptProjectGenerator/actions/workflows/test.yml)
 
 # TypeScript Project Generator
 
