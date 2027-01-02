@@ -27,5 +27,8 @@ jobs:
       - name: Revert changes into the pnpm-lock.yaml file
         run: git checkout -- pnpm-lock.yaml
 
+      - name: Check types
+        run: pnpm run typecheck
+
       - name: Run test
         run: pnpm run test:ci

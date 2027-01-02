@@ -7,8 +7,9 @@
     "lint": "biome check --write src/",
     "dev": "nodemon",
     "build": "tsc",
-    "start": "ts-node src/index.ts",
-    "release": "standard-version",
+    "typecheck": "tsc -p tsconfig.base.json --rootDir . --noEmit",
+    "start": "tsx src/index.ts",
+    "release": "commit-and-tag-version",
     "test:ci": "vitest run",
     "test:local": "vitest run --reporter=verbose",
     "test:watch": "vitest"
@@ -19,11 +20,11 @@
   "devDependencies": {
     "@biomejs/biome": "^2.6.12",
     "@types/node": "^26.6.12",
+    "commit-and-tag-version": "^13.6.3",
     "dotenv": "^18.0.10",
     "nodemon": "^3.1.15",
-    "ts-node": "^10.9.2",
-    "tsconfig-paths": "^4.2.0",
-    "typescript": "^6.0.3",
+    "tsx": "^4.23.18",
+    "typescript": "^7.1.2",
     "vite": "^8.4.6",
     "vitest": "^5.1.2"
   },
@@ -36,6 +37,6 @@
     "ignore": [
       "src/**/*.test.ts"
     ],
-    "exec": "npx ts-node -r dotenv/config ./src/index"
+    "exec": "npx tsx -r dotenv/config ./src/index"
   }
 }

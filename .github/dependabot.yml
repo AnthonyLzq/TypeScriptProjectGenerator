@@ -1,7 +1,7 @@
 # Monthly and grouped on purpose, to have as few pull requests as possible. The
 # CI generates and runs a project with each test framework. They install the
-# newest version allowed by lib/template, so only its majors, and the minors of
-# jest, change what is generated.
+# newest version allowed by lib/template, so only its majors change what is
+# generated.
 version: 2
 
 updates:
@@ -31,15 +31,11 @@ updates:
         applies-to: security-updates
         patterns:
           - '*'
-    # Known to fail, see the reasons in lib/src/utils/devPackages.js. Security
-    # alerts are still sent, and the next major version is proposed as usual
+    # It sets the Node.js version of the generated projects, which must be an LTS
     ignore:
-      - dependency-name: jest
-        versions:
-          - ^30.5.0
-      - dependency-name: typescript
-        versions:
-          - ^7.0.0
+      - dependency-name: '@types/node'
+        update-types:
+          - version-update:semver-major
 
   # Written by `npm run example`, so it only needs the security updates
   - package-ecosystem: npm

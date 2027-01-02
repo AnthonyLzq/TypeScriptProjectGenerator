@@ -34,10 +34,10 @@ tpg
 ## Generated Project Features
 
 ### Core Development Tools
-- **TypeScript**: ES2022 target with strict configuration
+- **TypeScript**: ES2023 target with strict configuration
 - **Test Framework**: Choose between Jest or Vitest during setup
 - **Biome**: Modern linter and formatter (replaces ESLint + Prettier)
-- **Docker**: Production-ready Dockerfile with dynamic Node.js version
+- **Docker**: Production-ready Dockerfile with the active Node.js LTS
 - **GitHub Actions**: Complete CI/CD workflows
 
 ### Project Structure
@@ -49,7 +49,8 @@ Your generated project includes all essential files:
 - `.gitignore` - Git ignore patterns
 - `CHANGELOG.md` - Project changelog template
 - `Dockerfile` - Production-ready container configuration
-- `jest.config.ts` or `vitest.config.mts` - Test framework configuration
+- `pnpm-workspace.yaml` - Packages allowed to run install scripts (pnpm 11 or newer)
+- `jest.config.js` or `vitest.config.mts` - Test framework configuration
 - `LICENSE` - Your chosen license file
 - `package.json` - Project dependencies and scripts
 - `README.md` - Comprehensive project documentation
@@ -112,20 +113,21 @@ After completing setup, your project will have this structure:
 📜biome.json
 📜CHANGELOG.md
 📜Dockerfile
-📜jest.config.ts OR vitest.config.mts
+📜jest.config.js OR vitest.config.mts
 📜LICENSE
 📜package.json
 📜README.md
 📜tsconfig.base.json
 📜tsconfig.json
 📜pnpm-lock.yaml (or package-lock.json or yarn.lock)
+📜pnpm-workspace.yaml (with pnpm 11 or newer)
 ```
 
 After generation, `git` will be initialized and dependencies will be installed based on your chosen package manager.
 
 ## Prerequisites
 
-- **Node.js v22.12+, v24 or v26+** - LTS versions that are still maintained
+- **Node.js v24.11+ or v26+** - LTS versions that are still maintained
 - **Internet connection** - For installing packages and fetching license content
 - **Git** - For repository initialization
 
@@ -155,18 +157,20 @@ Dependencies are installed at the latest version within a pinned range, so a new
 
 - [`@biomejs/biome`](https://www.npmjs.com/package/@biomejs/biome) - Modern linter and formatter
 - [`@types/node`](https://www.npmjs.com/package/@types/node) - Node.js type definitions
+- [`commit-and-tag-version`](https://www.npmjs.com/package/commit-and-tag-version) - Versioning and changelog of the `release` script
 - [`dotenv`](https://www.npmjs.com/package/dotenv) - Environment variable management
 - [`nodemon`](https://www.npmjs.com/package/nodemon) - Development file watcher
-- [`ts-node`](https://www.npmjs.com/package/ts-node) - TypeScript execution for Node.js
-- [`tsconfig-paths`](https://www.npmjs.com/package/tsconfig-paths) - Path mapping support
-- [`typescript`](https://www.npmjs.com/package/typescript) - TypeScript compiler (v6, the latest major supported by `ts-node` and `ts-jest`)
+- [`tsx`](https://www.npmjs.com/package/tsx) - TypeScript execution for Node.js
+- [`typescript`](https://www.npmjs.com/package/typescript) - TypeScript compiler
 
 ### Test Framework Dependencies
 
 **When choosing Jest:**
+- [`@babel/core`](https://www.npmjs.com/package/@babel/core), [`@babel/preset-env`](https://www.npmjs.com/package/@babel/preset-env), [`@babel/preset-typescript`](https://www.npmjs.com/package/@babel/preset-typescript), [`@babel/plugin-proposal-decorators`](https://www.npmjs.com/package/@babel/plugin-proposal-decorators) and [`babel-jest`](https://www.npmjs.com/package/babel-jest) - TypeScript support for Jest
 - [`@types/jest`](https://www.npmjs.com/package/@types/jest)
 - [`jest`](https://www.npmjs.com/package/jest)
-- [`ts-jest`](https://www.npmjs.com/package/ts-jest)
+
+Jest only supports the standard decorators. If you enable `experimentalDecorators`, choose Vitest.
 
 **When choosing Vitest:**
 - [`vitest`](https://www.npmjs.com/package/vitest)
@@ -182,8 +186,9 @@ If you're upgrading from a previous version of TPG:
 
 - **ESLint → Biome**: Projects now use Biome for faster linting and formatting
 - **Jest vs Vitest**: New projects can choose their preferred test framework
-- **ES2022**: Updated TypeScript target for modern JavaScript features
-- **Node.js v22.12+, v24 or v26+**: Versions out of LTS maintenance are no longer supported
+- **ES2023**: Updated TypeScript target for modern JavaScript features
+- **TypeScript 7**: `tsx` replaces `ts-node`, and Babel replaces `ts-jest`, because they do not support it. The tests do not check types anymore, the new `typecheck` script does
+- **Node.js v24.11+ or v26+**: Older versions are no longer supported
 
 ## Contributing
 

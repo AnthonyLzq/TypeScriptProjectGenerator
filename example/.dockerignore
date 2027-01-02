@@ -13,7 +13,8 @@ coverage
 # Configuration files (development)
 biome.json
 .biomeignore
-jest.config.ts
+jest.config.js
+vitest.config.mts
 .env.example
 
 # Documentation

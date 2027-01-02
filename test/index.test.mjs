@@ -84,29 +84,41 @@ const itShouldWorkOutOfTheBox = (projectName, getInstallErrors) => {
     )
   })
 
-  // tsc and ts-node must agree on the types of a package that ships different
-  // ones for import and require, and both must resolve imports from src
-  it('Should resolve bare and dual-package imports', async () => {
+  // tsc, tsx and the test framework must all understand the same code
+  it('Should resolve imports from src and compile iterables', async () => {
+    const isVitest = projectName.endsWith('vitest')
     const files = {
+      // A package with different files for import and require
       'node_modules/dual/package.json': JSON.stringify({
         name: 'dual',
         version: '1.0.0',
         exports: {
           import: { types: './i.d.mts', default: './i.mjs' },
           require: { types: './i.d.cts', default: './i.cjs' }
-        },
-        main: './i.cjs',
-        types: './i.d.cts'
+        }
       }),
-      'node_modules/dual/i.d.cts': 'export declare const cjs: number',
-      'node_modules/dual/i.cjs': 'exports.cjs = 1',
-      'node_modules/dual/i.d.mts': 'export declare const esm: number',
-      'node_modules/dual/i.mjs': 'export const esm = 1',
+      'node_modules/dual/i.d.cts': 'export declare const format: string',
+      'node_modules/dual/i.cjs': "exports.format = 'cjs'",
+      'node_modules/dual/i.d.mts': 'export declare const format: string',
+      'node_modules/dual/i.mjs': "export const format = 'esm'",
       'src/utils/two.ts': 'export const two = 2',
-      'src/probe.ts': `import { cjs } from 'dual'
+      'src/probe.ts': `import { format } from 'dual'
 import { two } from 'utils/two'
 
-console.log('sum', cjs + two)`
+export const sum = 1 + two
+
+console.log('sum', format, sum)`,
+      // TypeScript 5 and 6 read the Set as an array without downlevelIteration
+      'src/iterable.ts': `export const [first, second] = new Set([1, 2])
+
+console.log('iterable', first, second)`,
+      'test/probe.test.ts': `${isVitest ? "import { expect, it } from 'vitest'" : ''}
+import { first, second } from '../src/iterable'
+import { sum } from '../src/probe'
+
+it('resolves imports from src', () => {
+  expect([first, second, sum]).toEqual([1, 2, 3])
+})`
     }
 
     for (const [file, content] of Object.entries(files)) {
@@ -116,10 +128,41 @@ console.log('sum', cjs + two)`
       writeFileSync(path, content)
     }
 
-    await runIn(projectName, 'npx tsc --noEmit')
-    expect(await runIn(projectName, 'npx ts-node src/probe.ts')).toContain(
-      'sum 3'
+    await runIn(projectName, 'npm run build')
+    await runIn(projectName, 'npm run typecheck')
+    await runIn(projectName, 'npm run test:ci')
+    expect(await runIn(projectName, 'npx tsx src/probe.ts')).toContain(
+      'sum cjs 3'
     )
+    expect(await runIn(projectName, 'npx tsx src/iterable.ts')).toContain(
+      'iterable 1 2'
+    )
+    expect(await runIn(projectName, 'node dist/iterable.js')).toContain(
+      'iterable 1 2'
+    )
+  })
+
+  it.each(['src', 'test'])('Should detect type errors in %s', async folder => {
+    const path = join(__dirname, '..', projectName, folder, 'wrong.ts')
+
+    writeFileSync(path, "export const wrong: number = 'text'")
+    await expect(runIn(projectName, 'npm run typecheck')).rejects.toMatchObject(
+      {
+        stdout: expect.stringContaining('TS2322')
+      }
+    )
+    rmSync(path)
+  })
+
+  it('Should be able to release a version', async () => {
+    // With --git-dir, so it can only use the repository of the new project
+    await runIn(
+      projectName,
+      'git --git-dir=.git -c user.name=tpg -c user.email=tpg@example.com -c commit.gpgsign=false commit --allow-empty -m "feat: first version"'
+    )
+    expect(
+      await runIn(projectName, 'npm run release -- --dry-run --first-release')
+    ).toContain('0.1.0')
   })
 
   it('Should send the TypeScript config to the Docker build', () => {
@@ -137,19 +180,19 @@ describe('Testing the supported Node.js versions', () => {
       { cwd: join(__dirname, '..') }
     )
 
-  it.each(['v18.20.8', 'v20.20.2', 'v22.11.0', 'v23.11.1', 'v25.9.0'])(
+  it.each(['v20.20.2', 'v22.24.0', 'v23.11.1', 'v24.10.0', 'v25.9.0'])(
     'Should reject %s',
     async version => {
       await expect(startWith(version)).rejects.toMatchObject({
         code: 1,
         stderr: expect.stringContaining(
-          `TPG requires Node.js 22.12+, 24 or 26+. Current version: ${version}`
+          `TPG requires Node.js 24.11+ or 26+. Current version: ${version}`
         )
       })
     }
   )
 
-  it.each(['v22.12.0', 'v24.0.0', 'v26.0.0', 'v27.0.0'])(
+  it.each(['v24.11.0', 'v26.0.0', 'v27.0.0'])(
     'Should accept %s',
     async version => {
       const { stderr } = await startWith(version)
@@ -197,7 +240,8 @@ describe('Testing the versions of the generated dependencies', () => {
       const { packages } = readTemplate('package-lock.json')
 
       // cmd.exe treats `^` as an escape, so only numbers are allowed
-      expect(version).toMatch(/^\d+(\.\d+)?$/)
+      // and every minor of a 0.x version can have breaking changes
+      expect(version).toMatch(/^([1-9]\d*|\d+\.\d+)$/)
       expect(packages[`node_modules/${name}`].version).toMatch(
         new RegExp(`^${version.replace('.', '\\.')}\\.`)
       )
@@ -224,7 +268,9 @@ describe('Testing the generated GitHub workflows', () => {
 
   // The single-line commands of a workflow, in order
   const getCommands = workflow =>
-    [...workflow.matchAll(/^ +run: (?!\|)(.+)$/gm)].map(([, command]) => command)
+    [...workflow.matchAll(/^ +run: (?!\|)(.+)$/gm)].map(
+      ([, command]) => command
+    )
 
   it.each([
     {
@@ -264,7 +310,11 @@ describe('Testing the generated GitHub workflows', () => {
       const prepare = [...setup, install, `git checkout -- ${lockfile}`]
 
       expect(getCommands(lint)).toStrictEqual([...prepare, `${run} lint`])
-      expect(getCommands(test)).toStrictEqual([...prepare, `${run} test:ci`])
+      expect(getCommands(test)).toStrictEqual([
+        ...prepare,
+        `${run} typecheck`,
+        `${run} test:ci`
+      ])
 
       // Only what the linter fixes can be committed to the user's repository
       expect(lint).toContain('git status --porcelain src/')
@@ -327,21 +377,30 @@ describe('Testing the pnpm version used by the workflows and Docker', () => {
     rmSync(bin, { recursive: true, force: true })
   })
 
-  it('Should be the one that runs inside the new project', async () => {
-    // As pnpm 9 and 10 do when tpg runs inside a repository that uses yarn: they
-    // fail unless the closest package.json is the one of the new project
-    const errors = await generate(`#!/bin/sh
+  it.each([
+    { major: 8, hasWorkspace: false },
+    { major: 10, hasWorkspace: false },
+    { major: 11, hasWorkspace: true }
+  ])(
+    'Should be $major if it runs inside the new project',
+    async ({ major, hasWorkspace }) => {
+      // As pnpm 9 and 10 do when tpg runs inside a repository that uses yarn: they
+      // fail unless the closest package.json is the one of the new project
+      const errors = await generate(`#!/bin/sh
 [ -f package.json ] && grep -q '"name": "${projectName}"' package.json || {
   echo 'This project is configured to use yarn' >&2
   exit 1
 }
-[ "$1" = --version ] && echo 'WARN a notice' && echo 10.34.11
+[ "$1" = --version ] && echo 'WARN a notice' && echo ${major}.34.11
 exit 0
 `)
 
-    expect(errors).toStrictEqual([])
-    expect(getInstalledPnpm()).toStrictEqual(['pnpm@10', 'pnpm@10', 'pnpm@10'])
-  })
+      expect(errors).toStrictEqual([])
+      expect(getInstalledPnpm()).toStrictEqual(Array(3).fill(`pnpm@${major}`))
+      // Older versions reject this file without a list of packages
+      expect(existsSync(join(root, 'pnpm-workspace.yaml'))).toBe(hasWorkspace)
+    }
+  )
 
   it('Should be the latest one when pnpm is not installed', async () => {
     const errors = await generate()
@@ -351,6 +410,7 @@ exit 0
     expect(errors[0]).toContain('pnpm')
     expect(getInstalledPnpm()).toStrictEqual(['pnpm', 'pnpm', 'pnpm'])
     expect(existsSync(join(root, '.dockerignore'))).toBe(true)
+    expect(existsSync(join(root, 'pnpm-workspace.yaml'))).toBe(true)
   })
 })
 
@@ -405,9 +465,9 @@ describe('Testing TPG with Jest Framework', () => {
   it('Should exists a correct folder structure', async () => {
     expect(existsSync(join(__dirname, '../example-jest'))).toBe(true)
     expect(existsSync(join(__dirname, '../example-jest/.github'))).toBe(true)
-    expect(existsSync(join(__dirname, '../example-jest/.github/workflows'))).toBe(
-      true
-    )
+    expect(
+      existsSync(join(__dirname, '../example-jest/.github/workflows'))
+    ).toBe(true)
     expect(
       existsSync(join(__dirname, '../example-jest/.github/workflows/lint.yml'))
     ).toBe(true)
@@ -415,35 +475,57 @@ describe('Testing TPG with Jest Framework', () => {
       existsSync(join(__dirname, '../example-jest/.github/workflows/test.yml'))
     ).toBe(true)
     expect(existsSync(join(__dirname, '../example-jest/src'))).toBe(true)
-    expect(existsSync(join(__dirname, '../example-jest/src/index.ts'))).toBe(true)
-    expect(existsSync(join(__dirname, '../example-jest/test'))).toBe(true)
-    expect(existsSync(join(__dirname, '../example-jest/test/index.test.ts'))).toBe(
+    expect(existsSync(join(__dirname, '../example-jest/src/index.ts'))).toBe(
       true
     )
-    expect(existsSync(join(__dirname, '../example-jest/.dockerignore'))).toBe(true)
-    expect(existsSync(join(__dirname, '../example-jest/.biomeignore'))).toBe(true)
+    expect(existsSync(join(__dirname, '../example-jest/test'))).toBe(true)
+    expect(
+      existsSync(join(__dirname, '../example-jest/test/index.test.ts'))
+    ).toBe(true)
+    expect(existsSync(join(__dirname, '../example-jest/.dockerignore'))).toBe(
+      true
+    )
+    expect(existsSync(join(__dirname, '../example-jest/.biomeignore'))).toBe(
+      true
+    )
     expect(existsSync(join(__dirname, '../example-jest/biome.json'))).toBe(true)
     expect(existsSync(join(__dirname, '../example-jest/.gitignore'))).toBe(true)
-    expect(existsSync(join(__dirname, '../example-jest/CHANGELOG.md'))).toBe(true)
-    expect(existsSync(join(__dirname, '../example-jest/Dockerfile'))).toBe(true)
-    expect(existsSync(join(__dirname, '../example-jest/LICENSE'))).toBe(true)
-    expect(existsSync(join(__dirname, '../example-jest/package.json'))).toBe(true)
-    expect(existsSync(join(__dirname, '../example-jest/pnpm-lock.yaml'))).toBe(true)
-    expect(existsSync(join(__dirname, '../example-jest/README.md'))).toBe(true)
-    expect(existsSync(join(__dirname, '../example-jest/tsconfig.base.json'))).toBe(
+    expect(existsSync(join(__dirname, '../example-jest/CHANGELOG.md'))).toBe(
       true
     )
-    expect(existsSync(join(__dirname, '../example-jest/tsconfig.json'))).toBe(true)
+    expect(existsSync(join(__dirname, '../example-jest/Dockerfile'))).toBe(true)
+    expect(existsSync(join(__dirname, '../example-jest/LICENSE'))).toBe(true)
+    expect(existsSync(join(__dirname, '../example-jest/package.json'))).toBe(
+      true
+    )
+    expect(existsSync(join(__dirname, '../example-jest/pnpm-lock.yaml'))).toBe(
+      true
+    )
+    expect(
+      existsSync(join(__dirname, '../example-jest/pnpm-workspace.yaml'))
+    ).toBe(true)
+    expect(existsSync(join(__dirname, '../example-jest/README.md'))).toBe(true)
+    expect(
+      existsSync(join(__dirname, '../example-jest/tsconfig.base.json'))
+    ).toBe(true)
+    expect(existsSync(join(__dirname, '../example-jest/tsconfig.json'))).toBe(
+      true
+    )
   })
 
-  it('Should use the current Node.js version in the workflows and Docker', () => {
-    const major = process.versions.node.split('.')[0]
+  it('Should use the same Node.js version everywhere', () => {
     const read = file =>
       readFileSync(join(__dirname, '../example-jest', file), 'utf8')
+    const { devDependencies } = JSON.parse(read('package.json'))
+    const [, major] = devDependencies['@types/node'].match(/(\d+)/)
 
+    // Not the one that runs the tests, which changes in the CI
+    expect(major).toBe('26')
     expect(read('Dockerfile')).toContain(`FROM node:${major}-alpine`)
     // Same major that wrote the lockfile
     expect(read('Dockerfile')).toMatch(/^RUN npm install -g pnpm@\d+$/m)
+    // The approvals of pnpm-workspace.yaml are needed to install
+    expect(read('Dockerfile')).toContain('COPY package*.json pnpm-*.yaml ./')
     expect(read('.github/workflows/lint.yml')).toContain(
       `node-version: ${major}.x`
     )
@@ -453,20 +535,81 @@ describe('Testing TPG with Jest Framework', () => {
   })
 
   it('Should generate Jest configuration correctly', async () => {
-    // Should generate jest.config.ts, not vitest.config.ts
-    expect(existsSync(join(__dirname, '../example-jest/jest.config.ts'))).toBe(true)
-    expect(existsSync(join(__dirname, '../example-jest/vitest.config.ts'))).toBe(
-      false
+    // Should generate jest.config.js, not vitest.config.mts
+    expect(existsSync(join(__dirname, '../example-jest/jest.config.js'))).toBe(
+      true
     )
+    expect(
+      existsSync(join(__dirname, '../example-jest/vitest.config.mts'))
+    ).toBe(false)
 
     // Verify jest config content
     const jestConfig = readFileSync(
-      join(__dirname, '../example-jest/jest.config.ts'),
+      join(__dirname, '../example-jest/jest.config.js'),
       'utf8'
     )
-    expect(jestConfig).toContain("import type { Config } from 'jest'")
-    expect(jestConfig).toContain("preset: 'ts-jest'")
+    expect(jestConfig).toContain("@type {import('jest').Config}")
+    expect(jestConfig).toContain("require.resolve('babel-jest')")
     expect(jestConfig).toContain("testEnvironment: 'node'")
+  })
+
+  it('Should support mocks, decorators and TypeScript syntax in Jest', async () => {
+    const files = {
+      'src/clock.ts':
+        'export const now = () => 100\nexport function later() { return 200 }',
+      'src/decorated.ts': `const log = (_target: unknown, _context: ClassMethodDecoratorContext) => {}
+
+export class Service {
+  @log
+  run() {
+    return 1
+  }
+}`,
+      // Jest mixes two versions of Babel if it loads its own babel-jest
+      'src/syntax.ts': `export enum Color {
+  Red = 'red'
+}
+
+export class Box {
+  declare ghost: string
+  #secret = 1
+
+  constructor(public value: number) {}
+
+  #hidden() {
+    return this.#secret
+  }
+
+  sum() {
+    return this.value + this.#hidden()
+  }
+}`,
+      'test/syntax.test.ts': `import { Box, Color } from '../src/syntax'
+
+it('supports TypeScript syntax', () => {
+  expect([Color.Red, new Box(1).sum()]).toEqual(['red', 2])
+  expect(new Box(1)).not.toHaveProperty('ghost')
+})`,
+      'test/spy.test.ts': `import * as clock from '../src/clock'
+import { Service } from '../src/decorated'
+
+it('spies named exports', () => {
+  jest.spyOn(clock, 'now').mockReturnValue(1)
+  jest.spyOn(clock, 'later').mockReturnValue(2)
+  expect([clock.now(), clock.later(), new Service().run()]).toEqual([1, 2, 1])
+})`,
+      'test/mock.test.ts': `import { expect, it, jest } from '@jest/globals'
+import { now } from '../src/clock'
+
+jest.mock('../src/clock', () => ({ now: () => 50 }))
+
+it('hoists the mocks', () => expect(now()).toBe(50))`
+    }
+
+    for (const [file, content] of Object.entries(files))
+      writeFileSync(join(__dirname, '../example-jest', file), content)
+
+    await runIn('example-jest', 'npm run test:ci -- --coverage')
   })
 
   it('Should generate correct Jest test file', async () => {
@@ -480,7 +623,10 @@ describe('Testing TPG with Jest Framework', () => {
   })
 
   it('Should have a valid LICENSE file', async () => {
-    const license = readFileSync(join(__dirname, '../example-jest/LICENSE'), 'utf8')
+    const license = readFileSync(
+      join(__dirname, '../example-jest/LICENSE'),
+      'utf8'
+    )
 
     expect(license).toMatch(/^MIT License\n/)
     expect(license).toContain(
@@ -538,12 +684,12 @@ describe('Testing TPG with Vitest Framework', () => {
   })
 
   it('Should generate Vitest configuration correctly', async () => {
-    // Should generate vitest.config.ts, not jest.config.ts
+    // Should generate vitest.config.mts, not jest.config.js
     expect(
       existsSync(join(__dirname, '../example-vitest/vitest.config.mts'))
     ).toBe(true)
     expect(
-      existsSync(join(__dirname, '../example-vitest/jest.config.ts'))
+      existsSync(join(__dirname, '../example-vitest/jest.config.js'))
     ).toBe(false)
 
     // Verify vitest config content
