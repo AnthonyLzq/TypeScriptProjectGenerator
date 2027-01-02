@@ -27,6 +27,7 @@ const require = createRequire(import.meta.url)
 const main = require('../lib')
 const installation = require('../lib/src')
 const ghat = require('../lib/src/functions/ghat')
+const packageJson = require('../lib/src/functions/packageJson')
 const { devPackages } = require('../lib/src/utils')
 const execAsync = promisify(exec)
 
@@ -248,6 +249,35 @@ describe('Testing the versions of the generated dependencies', () => {
     }
   )
 
+  // If it fails, remove from lib/template the overrides it lists: the packages
+  // that need them already accept a fixed version
+  it('Should not override versions without a reason', () => {
+    const { overrides } = readTemplate('package.json')
+    const { packages } = readTemplate('package-lock.json')
+    const getMajor = range =>
+      Math.max(...[...range.matchAll(/(\d+)\.\d+/g)].map(([, major]) => major))
+    const isNeeded = (name, version, parent) =>
+      Object.entries(packages).some(
+        ([path, { dependencies = {} }]) =>
+          (!parent || path.endsWith(`node_modules/${parent}`)) &&
+          name in dependencies &&
+          getMajor(dependencies[name]) < getMajor(version)
+      )
+
+    expect(Object.keys(overrides)).not.toHaveLength(0)
+    expect(
+      Object.entries(overrides).flatMap(([name, value]) =>
+        typeof value === 'string'
+          ? isNeeded(name, value)
+            ? []
+            : name
+          : Object.keys(value).filter(
+              dependency => !isNeeded(dependency, value[dependency], name)
+            )
+      )
+    ).toStrictEqual([])
+  })
+
   it('Should be published with the package', async () => {
     const { stdout } = await execAsync('npm pack --dry-run 2>&1', {
       cwd: join(__dirname, '..')
@@ -256,6 +286,69 @@ describe('Testing the versions of the generated dependencies', () => {
     expect(stdout).toContain('lib/template/package.json')
     expect(stdout).not.toContain('package-lock.json')
   })
+})
+
+describe('Testing the versions forced in the Jest projects', () => {
+  const projectName = 'example-overrides'
+  const root = join(__dirname, '..', projectName)
+  const generate = async (manager, testFramework) => {
+    await packageJson({
+      author: 'AnthonyLzq <sluzquinosa@uni.pe>',
+      projectName,
+      projectDescription: 'This is an example',
+      version: '0.1.0',
+      license: 'mit',
+      mainFile: 'src/index.ts',
+      manager,
+      testFramework
+    })
+
+    return JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
+  }
+
+  beforeEach(() => {
+    rmSync(root, { recursive: true, force: true })
+    mkdirSync(root)
+  })
+  afterAll(() => rmSync(root, { recursive: true, force: true }))
+
+  it.each([
+    {
+      manager: 'npm i',
+      field: 'overrides',
+      expected: {
+        glob: expect.any(String),
+        'test-exclude': { minimatch: expect.any(String) }
+      }
+    },
+    {
+      manager: 'yarn add',
+      field: 'resolutions',
+      expected: {
+        glob: expect.any(String),
+        '**/test-exclude/minimatch': expect.any(String)
+      }
+    }
+  ])('Should be in $field with $manager', async args => {
+    const project = await generate(args.manager, 'jest')
+
+    expect(project[args.field]).toStrictEqual(args.expected)
+    // The rest of the file must not change
+    const other = await generate(args.manager, 'vitest')
+
+    delete project[args.field]
+    expect({ ...project, scripts: other.scripts }).toStrictEqual(other)
+  })
+
+  it.each(['npm i', 'yarn add', 'pnpm i'])(
+    'Should not exist in the Vitest projects with %s',
+    async manager => {
+      const project = await generate(manager, 'vitest')
+
+      expect(project).not.toHaveProperty('overrides')
+      expect(project).not.toHaveProperty('resolutions')
+    }
+  )
 })
 
 describe('Testing the generated GitHub workflows', () => {
@@ -332,7 +425,7 @@ describe('Testing the pnpm version used by the workflows and Docker', () => {
   const bin = mkdtempSync(join(tmpdir(), 'tpg-pnpm-'))
 
   // Generates a project with only the system commands and the given pnpm
-  const generate = async pnpm => {
+  const generate = async (pnpm, testFramework = 'vitest') => {
     rmSync(join(bin, 'pnpm'), { force: true })
     if (pnpm) writeFileSync(join(bin, 'pnpm'), pnpm, { mode: 0o755 })
 
@@ -350,7 +443,7 @@ describe('Testing the pnpm version used by the workflows and Docker', () => {
       projectDescription: 'This is a pnpm example',
       version: '0.1.0',
       ghat: true,
-      testFramework: 'vitest'
+      testFramework
     })
 
     const errors = errorSpy.mock.calls.flat().map(String)
@@ -402,6 +495,36 @@ exit 0
     }
   )
 
+  // pnpm 11 and newer ignore the resolutions of package.json
+  it.each([
+    { major: 8, file: 'package.json' },
+    { major: 10, file: 'package.json' },
+    { major: 11, file: 'pnpm-workspace.yaml' }
+  ])(
+    'Should read from $file the versions forced for Jest if it is $major',
+    async ({ major, file }) => {
+      await generate(`#!/bin/sh\necho ${major}.0.0`, 'jest')
+
+      const { resolutions } = JSON.parse(
+        readFileSync(join(root, 'package.json'), 'utf8')
+      )
+
+      expect(resolutions).toStrictEqual(
+        file === 'package.json'
+          ? {
+              glob: expect.any(String),
+              'test-exclude>minimatch': expect.any(String)
+            }
+          : undefined
+      )
+
+      if (file !== 'package.json')
+        expect(readFileSync(join(root, file), 'utf8')).toMatch(
+          /^overrides:\n {2}glob: .+\n {2}test-exclude>minimatch: .+$/m
+        )
+    }
+  )
+
   it('Should be the latest one when pnpm is not installed', async () => {
     const errors = await generate()
 
@@ -445,6 +568,27 @@ describe('Testing TPG with Jest Framework', () => {
   })
 
   itShouldWorkOutOfTheBox('example-jest', () => installErrors)
+
+  it('Should install the versions forced in lib/template', () => {
+    const { packages } = require('../lib/template/package-lock.json')
+    const lock = readFileSync(
+      join(__dirname, '../example-jest/pnpm-lock.yaml'),
+      'utf8'
+    )
+    const getMajors = name => [
+      ...new Set(
+        [...lock.matchAll(new RegExp(`^  ${name}@(\\d+)`, 'gm'))].map(
+          ([, major]) => major
+        )
+      )
+    ]
+
+    expect(getMajors('glob')).toStrictEqual([
+      packages['node_modules/glob'].version.split('.')[0]
+    ])
+    // The 3 is the one of commit-and-tag-version, which is not vulnerable
+    expect(getMajors('minimatch').sort()).toStrictEqual(['11', '3'])
+  })
 
   it('Should get a valid config with Jest', async () => {
     expect(config).toStrictEqual({

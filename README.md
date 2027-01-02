@@ -49,7 +49,7 @@ Your generated project includes all essential files:
 - `.gitignore` - Git ignore patterns
 - `CHANGELOG.md` - Project changelog template
 - `Dockerfile` - Production-ready container configuration
-- `pnpm-workspace.yaml` - Packages allowed to run install scripts (pnpm 11 or newer)
+- `pnpm-workspace.yaml` - pnpm settings, like the packages allowed to run install scripts (pnpm 11 or newer)
 - `jest.config.js` or `vitest.config.mts` - Test framework configuration
 - `LICENSE` - Your chosen license file
 - `package.json` - Project dependencies and scripts
@@ -179,6 +179,8 @@ Jest only supports the standard decorators. If you enable `experimentalDecorator
 ### How These Versions Are Maintained
 
 The ranges live in [`lib/template`](lib/template/package.json), where GitHub can report their vulnerabilities. Every month, Dependabot proposes updating them, and the CI generates and runs a project with each test framework to verify the new ranges.
+
+Its `overrides` replace vulnerable versions that Jest still requires. Projects with Jest include them: in `overrides` with npm, in `resolutions` with yarn and pnpm 10 or older, and in `pnpm-workspace.yaml` with newer versions of pnpm.
 
 ## 🔄 Migration from Older Versions
 
