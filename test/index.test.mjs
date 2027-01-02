@@ -30,6 +30,7 @@ const installation = require('../lib/src')
 const ghat = require('../lib/src/functions/ghat')
 const packageJson = require('../lib/src/functions/packageJson')
 const pnpmWorkspace = require('../lib/src/functions/pnpmWorkspace')
+const yarn = require('../lib/src/functions/yarn')
 const { devPackages } = require('../lib/src/utils')
 const execAsync = promisify(exec)
 
@@ -954,6 +955,33 @@ describe('Testing TPG with yarn', () => {
       expect(lock).toContain(`${key.split('@')[0]}@npm:${version}`)
     // The ones that Jest requires
     expect(lock).not.toMatch(/^"(glob@npm:\^1[0-4]|minimatch@npm:\^10)/m)
+  })
+})
+
+describe('Testing TPG with yarn inside a project that uses another one', () => {
+  const parent = join(__dirname, '../example-parent')
+  const removeParent = () => rmSync(parent, { recursive: true, force: true })
+
+  beforeEach(removeParent)
+  afterAll(removeParent)
+
+  it('Should not run the yarn of the parent', async () => {
+    const projectName = 'example-parent/child'
+    const { version } = require('../lib/template/package-lock.json').packages[
+      'node_modules/@yarnpkg/cli-dist'
+    ]
+    const [major] = version.split('.')
+
+    mkdirSync(join(parent, 'child'), { recursive: true })
+    writeFileSync(join(parent, 'fake.cjs'), 'process.exit(7)')
+    writeFileSync(join(parent, '.yarnrc.yml'), 'yarnPath: fake.cjs')
+    writeFileSync(join(parent, 'package.json'), '{ "workspaces": ["*"] }')
+    writeFileSync(join(parent, 'child/package.json'), '{ "name": "child" }')
+    await yarn(projectName, 'yarn add')
+
+    expect(
+      await runIn(projectName, 'node .yarn/releases/yarn-*.cjs --version')
+    ).toMatch(new RegExp(`^${major}\\.`))
   })
 })
 

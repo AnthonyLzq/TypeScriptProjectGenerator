@@ -182,7 +182,7 @@ Jest only supports the standard decorators. If you enable `experimentalDecorator
 
 The ranges live in [`lib/template`](lib/template/package.json), where GitHub can report their vulnerabilities. Every month, Dependabot proposes updating them, and the CI generates and runs a project with each test framework to verify the new ranges.
 
-Its `overrides` replace vulnerable versions that the packages of Jest still require. Projects with Jest include them: in `overrides` with npm, in `resolutions` with yarn and pnpm 10 or older, and in `pnpm-workspace.yaml` with newer versions of pnpm. They do not affect the other packages of the project, and each one only replaces the vulnerable range that Jest requires today: when you update to a Jest that requires a newer version, it stops having effect and you can remove it.
+Its `overrides` replace vulnerable versions that the packages of Jest still require. Projects with Jest include them: in `overrides` with npm, in `resolutions` with yarn and pnpm 10 or older, and in `pnpm-workspace.yaml` with newer versions of pnpm. They do not affect the other packages of the project, and each one only replaces the vulnerable range that Jest requires today: when you update to a Jest that does not accept that range anymore, it stops having effect and you can remove it.
 
 ## 🔄 Migration from Older Versions
 
@@ -192,7 +192,7 @@ If you're upgrading from a previous version of TPG:
 - **Jest vs Vitest**: New projects can choose their preferred test framework
 - **ES2023**: Updated TypeScript target for modern JavaScript features
 - **TypeScript 7**: `tsx` replaces `ts-node`, and Babel replaces `ts-jest`, because they do not support it. The tests do not check types anymore, the new `typecheck` script does
-- **Yarn 4**: Projects generated with yarn use it instead of yarn 1. They include it, so any version of yarn that you have installed runs it
+- **Yarn 4**: Projects generated with yarn use it instead of yarn 1. They include it, and the yarn that you have installed runs it, even if it is yarn 1.22
 - **Node.js v24.11+ or v26+**: Older versions are no longer supported
 
 ## Contributing
