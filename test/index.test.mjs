@@ -218,6 +218,41 @@ describe('Testing the supported Node.js versions', () => {
   )
 })
 
+describe('Testing a project whose folder already exists', () => {
+  const projectName = 'example-existing'
+  const root = join(__dirname, '..', projectName)
+
+  beforeEach(() => remove(root))
+  afterAll(() => remove(root))
+
+  it('Should not write anything', async () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+
+    mkdirSync(root)
+    writeFileSync(join(root, 'README.md'), 'mine')
+    await installation({
+      author: 'AnthonyLzq',
+      email: 'sluzquinosa@uni.pe',
+      license: 'mit',
+      licenseYear: '2027',
+      projectName,
+      mainFile: 'src/index.ts',
+      manager: 'npm i',
+      projectDescription: 'This is an example',
+      version: '0.1.0',
+      ghat: true,
+      testFramework: 'vitest'
+    })
+
+    const [[error]] = errorSpy.mock.calls
+
+    errorSpy.mockRestore()
+    expect(error.code).toBe('EEXIST')
+    expect(readdirSync(root)).toStrictEqual(['README.md'])
+    expect(readFileSync(join(root, 'README.md'), 'utf8')).toBe('mine')
+  })
+})
+
 describe('Testing the versions of the generated dependencies', () => {
   const readTemplate = file =>
     JSON.parse(readFileSync(join(__dirname, '../lib/template', file), 'utf8'))
