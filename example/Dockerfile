@@ -1,11 +1,11 @@
-FROM node:22-alpine
+FROM node:26-alpine
 
-RUN corepack enable
+RUN npm install -g pnpm@12
 
 WORKDIR /app
 
 # Copy package files and install dependencies
-COPY package*.json pnpm-lock.yaml ./
+COPY package*.json pnpm-*.yaml ./
 RUN pnpm install --frozen-lockfile
 
 # Copy source and build

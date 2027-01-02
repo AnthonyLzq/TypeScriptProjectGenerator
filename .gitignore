@@ -124,3 +124,6 @@ dist
 
 # End of https://www.toptal.com/developers/gitignore/api/node,yarn
 improvements.md
+
+# Local index of the AI agents
+.atl/

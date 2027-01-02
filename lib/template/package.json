@@ -1,0 +1,23 @@
+{
+  "name": "tpg-template",
+  "private": true,
+  "description": "Versions installed in the generated projects, see lib/src/utils/devPackages.js",
+  "dependencies": {
+    "@babel/core": "^8.1.9",
+    "@babel/plugin-proposal-decorators": "^8.1.7",
+    "@babel/preset-env": "^8.1.5",
+    "@babel/preset-typescript": "^8.1.8",
+    "@biomejs/biome": "^2.6.12",
+    "@types/jest": "^30.0.0",
+    "@types/node": "^26.6.12",
+    "babel-jest": "^30.5.2",
+    "commit-and-tag-version": "^13.6.3",
+    "dotenv": "^18.0.10",
+    "jest": "^30.5.2",
+    "nodemon": "^3.1.15",
+    "tsx": "^4.23.18",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2"
+  }
+}

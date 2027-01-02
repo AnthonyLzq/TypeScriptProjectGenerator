@@ -1,0 +1,59 @@
+# Monthly and grouped on purpose, to have as few pull requests as possible. The
+# CI generates and runs a project with each test framework. They install the
+# newest version allowed by lib/template, so only its majors change what is
+# generated.
+version: 2
+
+updates:
+  # This repository and, in lib/template, the generated projects
+  - package-ecosystem: npm
+    directories:
+      - /
+      - /lib/template
+    schedule:
+      interval: monthly
+    versioning-strategy: increase
+    groups:
+      minor-and-patch:
+        patterns:
+          - '*'
+        update-types:
+          - minor
+          - patch
+      # One pull request per package, so one that fails doesn't block the rest
+      major:
+        group-by: dependency-name
+        patterns:
+          - '*'
+        update-types:
+          - major
+      security:
+        applies-to: security-updates
+        patterns:
+          - '*'
+    # It sets the Node.js version of the generated projects, which must be an LTS
+    ignore:
+      - dependency-name: '@types/node'
+        update-types:
+          - version-update:semver-major
+
+  # Written by `npm run example`, so it only needs the security updates
+  - package-ecosystem: npm
+    directory: /example
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 0
+    groups:
+      security:
+        applies-to: security-updates
+        patterns:
+          - '*'
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns:
+          - '*'

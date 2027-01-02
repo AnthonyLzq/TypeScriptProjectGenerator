@@ -1,6 +1,9 @@
 import { defineConfig } from 'vitest/config'
 
 export default defineConfig({
+  // Resolve the imports from src
+  resolve: { tsconfigPaths: true },
+
   test: {
     // Basic setup
     environment: 'node',
