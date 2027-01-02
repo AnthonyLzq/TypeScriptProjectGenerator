@@ -49,7 +49,8 @@ Your generated project includes all essential files:
 - `.gitignore` - Git ignore patterns
 - `CHANGELOG.md` - Project changelog template
 - `Dockerfile` - Production-ready container configuration
-- `pnpm-workspace.yaml` - Packages allowed to run install scripts (pnpm 11 or newer)
+- `pnpm-workspace.yaml` - pnpm settings, like the packages allowed to run install scripts (pnpm 11 or newer)
+- `.yarnrc.yml` and `.yarn/releases/` - yarn settings, and the yarn 4 that the project uses (only with yarn)
 - `jest.config.js` or `vitest.config.mts` - Test framework configuration
 - `LICENSE` - Your chosen license file
 - `package.json` - Project dependencies and scripts
@@ -73,7 +74,7 @@ The generator guides you through a comprehensive setup with the following prompt
 
 ### Technical Configuration  
 - **License type** - Choose from popular licenses (MIT, Apache-2.0, GPL-3.0, etc.)
-- **Package manager** - npm, yarn, or pnpm support
+- **Package manager** - npm, yarn 4, or pnpm support
 - **Test framework** - **NEW!** Choose between Jest or Vitest
 - **Default port** - For server applications (optional)
 - **GitHub repository** - Repository name for CI/CD integration
@@ -121,6 +122,7 @@ After completing setup, your project will have this structure:
 📜tsconfig.json
 📜pnpm-lock.yaml (or package-lock.json or yarn.lock)
 📜pnpm-workspace.yaml (with pnpm 11 or newer)
+📜.yarnrc.yml and 📂.yarn (with yarn)
 ```
 
 After generation, `git` will be initialized and dependencies will be installed based on your chosen package manager.
@@ -180,6 +182,8 @@ Jest only supports the standard decorators. If you enable `experimentalDecorator
 
 The ranges live in [`lib/template`](lib/template/package.json), where GitHub can report their vulnerabilities. Every month, Dependabot proposes updating them, and the CI generates and runs a project with each test framework to verify the new ranges.
 
+Its `overrides` replace vulnerable versions that the packages of Jest still require. Projects with Jest include them: in `overrides` with npm, in `resolutions` with yarn and pnpm 10 or older, and in `pnpm-workspace.yaml` with newer versions of pnpm. They do not affect the other packages of the project, and each one only replaces the vulnerable range that Jest requires today: when you update to a Jest that does not accept that range anymore, it stops having effect and you can remove it.
+
 ## 🔄 Migration from Older Versions
 
 If you're upgrading from a previous version of TPG:
@@ -188,6 +192,7 @@ If you're upgrading from a previous version of TPG:
 - **Jest vs Vitest**: New projects can choose their preferred test framework
 - **ES2023**: Updated TypeScript target for modern JavaScript features
 - **TypeScript 7**: `tsx` replaces `ts-node`, and Babel replaces `ts-jest`, because they do not support it. The tests do not check types anymore, the new `typecheck` script does
+- **Yarn 4**: Projects generated with yarn use it instead of yarn 1. They include it, and the yarn that you have installed runs it, even if it is yarn 1.22
 - **Node.js v24.11+ or v26+**: Older versions are no longer supported
 
 ## Contributing

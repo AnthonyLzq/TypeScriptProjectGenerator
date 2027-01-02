@@ -3,6 +3,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync
@@ -27,6 +28,9 @@ const require = createRequire(import.meta.url)
 const main = require('../lib')
 const installation = require('../lib/src')
 const ghat = require('../lib/src/functions/ghat')
+const packageJson = require('../lib/src/functions/packageJson')
+const pnpmWorkspace = require('../lib/src/functions/pnpmWorkspace')
+const yarn = require('../lib/src/functions/yarn')
 const { devPackages } = require('../lib/src/utils')
 const execAsync = promisify(exec)
 
@@ -248,6 +252,30 @@ describe('Testing the versions of the generated dependencies', () => {
     }
   )
 
+  // If it fails, Jest requires other versions. Remove from lib/template the
+  // overrides it lists or, if the new versions are vulnerable, update their range
+  it('Should only override the versions that Jest requires', () => {
+    const { overrides } = readTemplate('package.json')
+    const { packages } = readTemplate('package-lock.json')
+    const entries = Object.entries(overrides).flatMap(([parent, versions]) =>
+      Object.keys(versions).map(key => ({ parent, key }))
+    )
+
+    expect(entries).not.toHaveLength(0)
+    expect(
+      entries.filter(
+        ({ parent, key }) =>
+          !Object.entries(packages).some(
+            ([path, { dependencies = {} }]) =>
+              path.endsWith(`node_modules/${parent}`) &&
+              Object.entries(dependencies).some(
+                ([name, range]) => key === `${name}@${range}`
+              )
+          )
+      )
+    ).toStrictEqual([])
+  })
+
   it('Should be published with the package', async () => {
     const { stdout } = await execAsync('npm pack --dry-run 2>&1', {
       cwd: join(__dirname, '..')
@@ -256,6 +284,146 @@ describe('Testing the versions of the generated dependencies', () => {
     expect(stdout).toContain('lib/template/package.json')
     expect(stdout).not.toContain('package-lock.json')
   })
+})
+
+describe('Testing the versions forced in the Jest projects', () => {
+  const projectName = 'example-overrides'
+  const root = join(__dirname, '..', projectName)
+  const generate = async (manager, testFramework) => {
+    await packageJson({
+      author: 'AnthonyLzq <sluzquinosa@uni.pe>',
+      projectName,
+      projectDescription: 'This is an example',
+      version: '0.1.0',
+      license: 'mit',
+      mainFile: 'src/index.ts',
+      manager,
+      testFramework
+    })
+
+    return JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
+  }
+
+  beforeEach(() => {
+    rmSync(root, { recursive: true, force: true })
+    mkdirSync(root)
+  })
+  afterAll(() => rmSync(root, { recursive: true, force: true }))
+
+  it.each([
+    {
+      manager: 'npm i',
+      field: 'overrides',
+      expected: {
+        '@jest/reporters': { 'glob@^13.0.6': '^15.0.14' },
+        'jest-config': { 'glob@^13.0.6': '^15.0.14' },
+        'jest-runtime': { 'glob@^13.0.6': '^15.0.14' },
+        'test-exclude': {
+          'glob@^10.4.1': '^15.0.14',
+          'minimatch@^10.2.2': '^11.0.8'
+        }
+      }
+    },
+    {
+      manager: 'yarn add',
+      field: 'resolutions',
+      expected: {
+        '@jest/reporters/glob@npm:^13.0.6': '^15.0.14',
+        'jest-config/glob@npm:^13.0.6': '^15.0.14',
+        'jest-runtime/glob@npm:^13.0.6': '^15.0.14',
+        'test-exclude/glob@npm:^10.4.1': '^15.0.14',
+        'test-exclude/minimatch@npm:^10.2.2': '^11.0.8'
+      }
+    }
+  ])('Should be in $field with $manager', async args => {
+    const project = await generate(args.manager, 'jest')
+
+    expect(project[args.field]).toStrictEqual(args.expected)
+    // The rest of the file must not change
+    const other = await generate(args.manager, 'vitest')
+
+    delete project[args.field]
+    expect({ ...project, scripts: other.scripts }).toStrictEqual(other)
+  })
+
+  it.each(['npm i', 'yarn add', 'pnpm i'])(
+    'Should not exist in the Vitest projects with %s',
+    async manager => {
+      const project = await generate(manager, 'vitest')
+
+      expect(project).not.toHaveProperty('overrides')
+      expect(project).not.toHaveProperty('resolutions')
+    }
+  )
+})
+
+// Each user updates Jest when they want, but the forced versions do not change
+describe('Testing the versions forced when Jest is updated', () => {
+  const projectName = 'example-future'
+  const root = join(__dirname, '..', projectName)
+  const packed = mkdtempSync(join(tmpdir(), 'tpg-future-'))
+
+  // A jest-config that only has the given dependency
+  const installWith = async (manager, range) => {
+    const folder = join(packed, 'package')
+    const yarn = `npx --yes ${devPackages.yarn}`
+
+    for (const path of [root, folder]) {
+      rmSync(path, { recursive: true, force: true })
+      mkdirSync(path)
+    }
+    writeFileSync(
+      join(folder, 'package.json'),
+      JSON.stringify({
+        name: 'jest-config',
+        version: '99.0.0',
+        dependencies: { glob: range }
+      })
+    )
+    await execAsync('npm pack --pack-destination ..', { cwd: folder })
+
+    const file = `file:${join(packed, 'jest-config-99.0.0.tgz')}`
+
+    await packageJson({
+      author: 'AnthonyLzq <sluzquinosa@uni.pe>',
+      projectName,
+      projectDescription: 'This is an example',
+      version: '0.1.0',
+      license: 'mit',
+      mainFile: 'src/index.ts',
+      manager,
+      testFramework: 'jest'
+    })
+    await pnpmWorkspace(projectName, manager, 'jest')
+    writeFileSync(join(root, '.yarnrc.yml'), 'nodeLinker: node-modules\n')
+    writeFileSync(join(root, 'yarn.lock'), '')
+    await runIn(
+      projectName,
+      `${manager.replace('yarn', yarn)} -D "jest-config@${file}"`
+    )
+
+    // In a new process, because Node.js caches the files of the previous one
+    const version = await runIn(
+      projectName,
+      `node -p "require('module').createRequire(fs.realpathSync('node_modules/jest-config/package.json'))('glob/package.json').version"`
+    )
+
+    return version.split('.')[0]
+  }
+
+  afterAll(() => {
+    rmSync(root, { recursive: true, force: true })
+    rmSync(packed, { recursive: true, force: true })
+  })
+
+  it.each(['npm i', 'yarn add', 'pnpm i'])(
+    'Should replace the vulnerable version, but not others, with %s',
+    async manager => {
+      expect(await installWith(manager, '^13.0.6')).toBe('15')
+      // It stands for a version newer than the fixed one
+      expect(await installWith(manager, '^11.0.0')).toBe('11')
+    }
+  )
 })
 
 describe('Testing the generated GitHub workflows', () => {
@@ -283,7 +451,7 @@ describe('Testing the generated GitHub workflows', () => {
     {
       manager: 'yarn add',
       setup: [],
-      install: 'yarn install --frozen-lockfile',
+      install: 'yarn install --immutable',
       lockfile: 'yarn.lock',
       run: 'yarn'
     },
@@ -332,7 +500,7 @@ describe('Testing the pnpm version used by the workflows and Docker', () => {
   const bin = mkdtempSync(join(tmpdir(), 'tpg-pnpm-'))
 
   // Generates a project with only the system commands and the given pnpm
-  const generate = async pnpm => {
+  const generate = async (pnpm, testFramework = 'vitest') => {
     rmSync(join(bin, 'pnpm'), { force: true })
     if (pnpm) writeFileSync(join(bin, 'pnpm'), pnpm, { mode: 0o755 })
 
@@ -350,7 +518,7 @@ describe('Testing the pnpm version used by the workflows and Docker', () => {
       projectDescription: 'This is a pnpm example',
       version: '0.1.0',
       ghat: true,
-      testFramework: 'vitest'
+      testFramework
     })
 
     const errors = errorSpy.mock.calls.flat().map(String)
@@ -402,6 +570,39 @@ exit 0
     }
   )
 
+  // pnpm 11 and newer ignore the resolutions of package.json
+  it.each([
+    { major: 8, file: 'package.json' },
+    { major: 10, file: 'package.json' },
+    { major: 11, file: 'pnpm-workspace.yaml' }
+  ])(
+    'Should read from $file the versions forced for Jest if it is $major',
+    async ({ major, file }) => {
+      await generate(`#!/bin/sh\necho ${major}.0.0`, 'jest')
+
+      const { resolutions } = JSON.parse(
+        readFileSync(join(root, 'package.json'), 'utf8')
+      )
+
+      expect(resolutions).toStrictEqual(
+        file === 'package.json'
+          ? {
+              '@jest/reporters>glob@^13.0.6': '^15.0.14',
+              'jest-config>glob@^13.0.6': '^15.0.14',
+              'jest-runtime>glob@^13.0.6': '^15.0.14',
+              'test-exclude>glob@^10.4.1': '^15.0.14',
+              'test-exclude>minimatch@^10.2.2': '^11.0.8'
+            }
+          : undefined
+      )
+
+      if (file !== 'package.json')
+        expect(readFileSync(join(root, file), 'utf8')).toMatch(
+          /^overrides:\n {2}'@jest\/reporters>glob@\^13\.0\.6': \^15\.0\.14\n(.+\n)+ {2}'test-exclude>minimatch@\^10\.2\.2': \^11\.0\.8$/m
+        )
+    }
+  )
+
   it('Should be the latest one when pnpm is not installed', async () => {
     const errors = await generate()
 
@@ -445,6 +646,27 @@ describe('Testing TPG with Jest Framework', () => {
   })
 
   itShouldWorkOutOfTheBox('example-jest', () => installErrors)
+
+  it('Should install the versions forced in lib/template', () => {
+    const { packages } = require('../lib/template/package-lock.json')
+    const lock = readFileSync(
+      join(__dirname, '../example-jest/pnpm-lock.yaml'),
+      'utf8'
+    )
+    const getMajors = name => [
+      ...new Set(
+        [...lock.matchAll(new RegExp(`^  ${name}@(\\d+)`, 'gm'))].map(
+          ([, major]) => major
+        )
+      )
+    ]
+
+    expect(getMajors('glob')).toStrictEqual([
+      packages['node_modules/glob'].version.split('.')[0]
+    ])
+    // The 3 is the one of commit-and-tag-version, which is not vulnerable
+    expect(getMajors('minimatch').sort()).toStrictEqual(['11', '3'])
+  })
 
   it('Should get a valid config with Jest', async () => {
     expect(config).toStrictEqual({
@@ -622,6 +844,17 @@ it('hoists the mocks', () => expect(now()).toBe(50))`
     expect(testFile).toContain("require('../src')")
   })
 
+  // rimraf 3 needs glob 7, whose API is not the one of the version forced for Jest
+  it('Should allow other versions of glob in the rest of the project', async () => {
+    const out = join(__dirname, '../example-jest/out')
+
+    mkdirSync(out)
+    writeFileSync(join(out, 'file.txt'), '')
+    await runIn('example-jest', 'pnpm add -D rimraf@3')
+    await runIn('example-jest', 'npx rimraf "out/*"')
+    expect(readdirSync(out)).toStrictEqual([])
+  })
+
   it('Should have a valid LICENSE file', async () => {
     const license = readFileSync(
       join(__dirname, '../example-jest/LICENSE'),
@@ -632,6 +865,123 @@ it('hoists the mocks', () => expect(now()).toBe(50))`
     expect(license).toContain(
       `Copyright (c) ${new Date().getFullYear()} AnthonyLzq`
     )
+  })
+})
+
+describe('Testing TPG with yarn', () => {
+  const projectName = 'example-yarn'
+  const root = join(__dirname, '..', projectName)
+  const bin = mkdtempSync(join(tmpdir(), 'tpg-yarn-'))
+  const read = file => readFileSync(join(root, file), 'utf8')
+  let installErrors
+
+  // The only yarn of the system is the 1, which is the one that most users have
+  beforeAll(async () => {
+    rmSync(root, { recursive: true, force: true })
+    await execAsync(`npm i --prefix "${bin}" yarn@1`)
+    vi.stubEnv('PATH', `${join(bin, 'node_modules/.bin')}:${process.env.PATH}`)
+    const errorSpy = vi.spyOn(console, 'error')
+
+    await installation({
+      author: 'AnthonyLzq',
+      email: 'sluzquinosa@uni.pe',
+      license: 'mit',
+      licenseYear: '2027',
+      projectName,
+      mainFile: 'src/index.ts',
+      manager: 'yarn add',
+      projectDescription: 'This is a yarn example',
+      version: '0.1.0',
+      ghat: true,
+      testFramework: 'jest'
+    })
+    installErrors = errorSpy.mock.calls.flat().map(String)
+    errorSpy.mockRestore()
+  }, 240_000)
+
+  afterAll(() => {
+    vi.unstubAllEnvs()
+    rmSync(root, { recursive: true, force: true })
+    rmSync(bin, { recursive: true, force: true })
+  })
+
+  itShouldWorkOutOfTheBox(projectName, () => installErrors)
+
+  it('Should use the yarn of lib/template, not the one of the system', async () => {
+    const { packages } = require('../lib/template/package-lock.json')
+    const [major] =
+      packages['node_modules/@yarnpkg/cli-dist'].version.split('.')
+
+    expect(await runIn(projectName, 'yarn --version')).toMatch(
+      new RegExp(`^${major}\\.`)
+    )
+  })
+
+  it('Should install and build with the commands of the CI and Docker', async () => {
+    await runIn(projectName, 'yarn install --immutable')
+    await runIn(projectName, 'yarn build')
+  })
+
+  // Without that file, the project would use the yarn of the system
+  it('Should only commit the files of yarn that every machine needs', async () => {
+    const files = await runIn(
+      projectName,
+      'git --git-dir=.git status --porcelain --untracked-files=all'
+    )
+
+    expect(existsSync(join(root, '.yarn/install-state.gz'))).toBe(true)
+    expect(files.match(/\.yarn.*/g)).toStrictEqual([
+      expect.stringMatching(/^\.yarn\/releases\/yarn-.+\.cjs$/),
+      '.yarnrc.yml'
+    ])
+  })
+
+  it('Should send yarn to the Docker build', () => {
+    const dockerfile = read('Dockerfile')
+
+    // The images do not ship yarn since node:26
+    expect(dockerfile).toMatch(/^RUN npm install -g @yarnpkg\/cli-dist@\d+$/m)
+    expect(dockerfile).toContain('COPY package*.json yarn.lock .yarnrc.yml ./')
+    expect(dockerfile).toContain('COPY .yarn/releases ./.yarn/releases')
+    expect(dockerfile).toContain('RUN yarn install --immutable')
+    expect(read('.dockerignore')).not.toMatch(/^\.yarn(\/releases|\/?\*?)?$/m)
+  })
+
+  it('Should install the versions forced in lib/template', () => {
+    const { overrides } = require('../lib/template/package.json')
+    const lock = read('yarn.lock')
+
+    for (const [key, version] of Object.entries(overrides['test-exclude']))
+      expect(lock).toContain(`${key.split('@')[0]}@npm:${version}`)
+    // The ones that Jest requires
+    expect(lock).not.toMatch(/^"(glob@npm:\^1[0-4]|minimatch@npm:\^10)/m)
+  })
+})
+
+describe('Testing TPG with yarn inside a project that uses another one', () => {
+  const parent = join(__dirname, '../example-parent')
+  const removeParent = () => rmSync(parent, { recursive: true, force: true })
+
+  beforeEach(removeParent)
+  afterAll(removeParent)
+
+  it('Should not run the yarn of the parent', async () => {
+    const projectName = 'example-parent/child'
+    const { version } = require('../lib/template/package-lock.json').packages[
+      'node_modules/@yarnpkg/cli-dist'
+    ]
+    const [major] = version.split('.')
+
+    mkdirSync(join(parent, 'child'), { recursive: true })
+    writeFileSync(join(parent, 'fake.cjs'), 'process.exit(7)')
+    writeFileSync(join(parent, '.yarnrc.yml'), 'yarnPath: fake.cjs')
+    writeFileSync(join(parent, 'package.json'), '{ "workspaces": ["*"] }')
+    writeFileSync(join(parent, 'child/package.json'), '{ "name": "child" }')
+    await yarn(projectName, 'yarn add')
+
+    expect(
+      await runIn(projectName, 'node .yarn/releases/yarn-*.cjs --version')
+    ).toMatch(new RegExp(`^${major}\\.`))
   })
 })
 
