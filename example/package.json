@@ -37,6 +37,6 @@
     "ignore": [
       "src/**/*.test.ts"
     ],
-    "exec": "npx tsx -r dotenv/config ./src/index"
+    "exec": "tsx -r dotenv/config ./src/index"
   }
 }
