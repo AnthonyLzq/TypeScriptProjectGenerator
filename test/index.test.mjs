@@ -29,6 +29,7 @@ const main = require('../lib')
 const installation = require('../lib/src')
 const ghat = require('../lib/src/functions/ghat')
 const packageJson = require('../lib/src/functions/packageJson')
+const pnpmWorkspace = require('../lib/src/functions/pnpmWorkspace')
 const { devPackages } = require('../lib/src/utils')
 const execAsync = promisify(exec)
 
@@ -250,30 +251,25 @@ describe('Testing the versions of the generated dependencies', () => {
     }
   )
 
-  // If it fails, remove from lib/template the overrides it lists: those packages
-  // already accept a fixed version
-  it('Should not override versions without a reason', () => {
+  // If it fails, Jest requires other versions. Remove from lib/template the
+  // overrides it lists or, if the new versions are vulnerable, update their range
+  it('Should only override the versions that Jest requires', () => {
     const { overrides } = readTemplate('package.json')
     const { packages } = readTemplate('package-lock.json')
-    const getMajor = range =>
-      Math.max(...range.split('||').map(part => Number(part.match(/\d+/)[0])))
     const entries = Object.entries(overrides).flatMap(([parent, versions]) =>
-      Object.entries(versions).map(([name, version]) => ({
-        parent,
-        name,
-        version
-      }))
+      Object.keys(versions).map(key => ({ parent, key }))
     )
 
     expect(entries).not.toHaveLength(0)
     expect(
       entries.filter(
-        ({ parent, name, version }) =>
+        ({ parent, key }) =>
           !Object.entries(packages).some(
             ([path, { dependencies = {} }]) =>
               path.endsWith(`node_modules/${parent}`) &&
-              name in dependencies &&
-              getMajor(dependencies[name]) < getMajor(version)
+              Object.entries(dependencies).some(
+                ([name, range]) => key === `${name}@${range}`
+              )
           )
       )
     ).toStrictEqual([])
@@ -318,12 +314,12 @@ describe('Testing the versions forced in the Jest projects', () => {
       manager: 'npm i',
       field: 'overrides',
       expected: {
-        '@jest/reporters': { glob: expect.any(String) },
-        'jest-config': { glob: expect.any(String) },
-        'jest-runtime': { glob: expect.any(String) },
+        '@jest/reporters': { 'glob@^13.0.6': '^15.0.14' },
+        'jest-config': { 'glob@^13.0.6': '^15.0.14' },
+        'jest-runtime': { 'glob@^13.0.6': '^15.0.14' },
         'test-exclude': {
-          glob: expect.any(String),
-          minimatch: expect.any(String)
+          'glob@^10.4.1': '^15.0.14',
+          'minimatch@^10.2.2': '^11.0.8'
         }
       }
     },
@@ -331,11 +327,11 @@ describe('Testing the versions forced in the Jest projects', () => {
       manager: 'yarn add',
       field: 'resolutions',
       expected: {
-        '@jest/reporters/glob': expect.any(String),
-        'jest-config/glob': expect.any(String),
-        'jest-runtime/glob': expect.any(String),
-        'test-exclude/glob': expect.any(String),
-        'test-exclude/minimatch': expect.any(String)
+        '@jest/reporters/glob@npm:^13.0.6': '^15.0.14',
+        'jest-config/glob@npm:^13.0.6': '^15.0.14',
+        'jest-runtime/glob@npm:^13.0.6': '^15.0.14',
+        'test-exclude/glob@npm:^10.4.1': '^15.0.14',
+        'test-exclude/minimatch@npm:^10.2.2': '^11.0.8'
       }
     }
   ])('Should be in $field with $manager', async args => {
@@ -356,6 +352,75 @@ describe('Testing the versions forced in the Jest projects', () => {
 
       expect(project).not.toHaveProperty('overrides')
       expect(project).not.toHaveProperty('resolutions')
+    }
+  )
+})
+
+// Each user updates Jest when they want, but the forced versions do not change
+describe('Testing the versions forced when Jest is updated', () => {
+  const projectName = 'example-future'
+  const root = join(__dirname, '..', projectName)
+  const packed = mkdtempSync(join(tmpdir(), 'tpg-future-'))
+
+  // A jest-config that only has the given dependency
+  const installWith = async (manager, range) => {
+    const folder = join(packed, 'package')
+    const yarn = `npx --yes ${devPackages.yarn}`
+
+    for (const path of [root, folder]) {
+      rmSync(path, { recursive: true, force: true })
+      mkdirSync(path)
+    }
+    writeFileSync(
+      join(folder, 'package.json'),
+      JSON.stringify({
+        name: 'jest-config',
+        version: '99.0.0',
+        dependencies: { glob: range }
+      })
+    )
+    await execAsync('npm pack --pack-destination ..', { cwd: folder })
+
+    const file = `file:${join(packed, 'jest-config-99.0.0.tgz')}`
+
+    await packageJson({
+      author: 'AnthonyLzq <sluzquinosa@uni.pe>',
+      projectName,
+      projectDescription: 'This is an example',
+      version: '0.1.0',
+      license: 'mit',
+      mainFile: 'src/index.ts',
+      manager,
+      testFramework: 'jest'
+    })
+    await pnpmWorkspace(projectName, manager, 'jest')
+    writeFileSync(join(root, '.yarnrc.yml'), 'nodeLinker: node-modules\n')
+    writeFileSync(join(root, 'yarn.lock'), '')
+    await runIn(
+      projectName,
+      `${manager.replace('yarn', yarn)} -D "jest-config@${file}"`
+    )
+
+    // In a new process, because Node.js caches the files of the previous one
+    const version = await runIn(
+      projectName,
+      `node -p "require('module').createRequire(fs.realpathSync('node_modules/jest-config/package.json'))('glob/package.json').version"`
+    )
+
+    return version.split('.')[0]
+  }
+
+  afterAll(() => {
+    rmSync(root, { recursive: true, force: true })
+    rmSync(packed, { recursive: true, force: true })
+  })
+
+  it.each(['npm i', 'yarn add', 'pnpm i'])(
+    'Should replace the vulnerable version, but not others, with %s',
+    async manager => {
+      expect(await installWith(manager, '^13.0.6')).toBe('15')
+      // It stands for a version newer than the fixed one
+      expect(await installWith(manager, '^11.0.0')).toBe('11')
     }
   )
 })
@@ -521,18 +586,18 @@ exit 0
       expect(resolutions).toStrictEqual(
         file === 'package.json'
           ? {
-              '@jest/reporters>glob': expect.any(String),
-              'jest-config>glob': expect.any(String),
-              'jest-runtime>glob': expect.any(String),
-              'test-exclude>glob': expect.any(String),
-              'test-exclude>minimatch': expect.any(String)
+              '@jest/reporters>glob@^13.0.6': '^15.0.14',
+              'jest-config>glob@^13.0.6': '^15.0.14',
+              'jest-runtime>glob@^13.0.6': '^15.0.14',
+              'test-exclude>glob@^10.4.1': '^15.0.14',
+              'test-exclude>minimatch@^10.2.2': '^11.0.8'
             }
           : undefined
       )
 
       if (file !== 'package.json')
         expect(readFileSync(join(root, file), 'utf8')).toMatch(
-          /^overrides:\n {2}'@jest\/reporters>glob': .+\n(.+\n)+ {2}'test-exclude>minimatch': .+$/m
+          /^overrides:\n {2}'@jest\/reporters>glob@\^13\.0\.6': \^15\.0\.14\n(.+\n)+ {2}'test-exclude>minimatch@\^10\.2\.2': \^11\.0\.8$/m
         )
     }
   )
@@ -885,8 +950,8 @@ describe('Testing TPG with yarn', () => {
     const { overrides } = require('../lib/template/package.json')
     const lock = read('yarn.lock')
 
-    for (const [name, version] of Object.entries(overrides['test-exclude']))
-      expect(lock).toContain(`${name}@npm:${version}`)
+    for (const [key, version] of Object.entries(overrides['test-exclude']))
+      expect(lock).toContain(`${key.split('@')[0]}@npm:${version}`)
     // The ones that Jest requires
     expect(lock).not.toMatch(/^"(glob@npm:\^1[0-4]|minimatch@npm:\^10)/m)
   })

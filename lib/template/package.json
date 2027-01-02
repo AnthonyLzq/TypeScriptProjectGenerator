@@ -23,17 +23,17 @@
   },
   "overrides": {
     "@jest/reporters": {
-      "glob": "^15.0.14"
+      "glob@^13.0.6": "^15.0.14"
     },
     "jest-config": {
-      "glob": "^15.0.14"
+      "glob@^13.0.6": "^15.0.14"
     },
     "jest-runtime": {
-      "glob": "^15.0.14"
+      "glob@^13.0.6": "^15.0.14"
     },
     "test-exclude": {
-      "glob": "^15.0.14",
-      "minimatch": "^11.0.8"
+      "glob@^10.4.1": "^15.0.14",
+      "minimatch@^10.2.2": "^11.0.8"
     }
   }
 }
